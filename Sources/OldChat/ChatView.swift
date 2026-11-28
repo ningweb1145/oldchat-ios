@@ -28,6 +28,8 @@ struct ChatView: View {
     @State private var openedForward: ForwardBundle?
     /// 正在引用的消息（输入框上方的草稿条）
     @State private var quoteDraft: QuoteInfo?
+    /// 是否跟随最新消息：用户上滑看历史时置 false，滑回底部自动恢复
+    @State private var followBottom = true
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
@@ -53,18 +55,40 @@ struct ChatView: View {
                             } content: {
                                 row(message, previous: index > 0 ? list[index - 1] : nil)
                             }
+                            .contentShape(Rectangle())
+                            .contextMenu { menu(message) }
                             .id(message.id)
                         }
-                        Color.clear.frame(height: 1).id("bottom")
+                        Color.clear
+                            .frame(height: 1)
+                            .id("bottom")
+                            .onAppear { followBottom = true }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                 }
                 .onAppear {
-                    scroll(proxy, animated: false)
+                    followBottom = true
+                    stick(proxy, animated: false)
                 }
+                // 首次进入时缓存先到、网络后到，条数会跳两次；
+                // LazyVStack 的布局又比数据晚一拍，只在 onAppear 滚一次经常落空，
+                // 所以这里按几个时间点重复校准。
                 .onChange(of: list.count) { _ in
-                    scroll(proxy, animated: true)
+                    stick(proxy, animated: true)
+                }
+                .onChange(of: list.last?.seq ?? 0) { _ in
+                    if followBottom { stick(proxy, animated: true) }
+                }
+                .onChange(of: quoteDraft?.text ?? "") { _ in
+                    if quoteDraft != nil {
+                        followBottom = true
+                        stick(proxy, animated: true)
+                    }
+                }
+                .simultaneousGesture(scrollIntent)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    if followBottom { stick(proxy, animated: true) }
                 }
             }
 
@@ -86,6 +110,7 @@ struct ChatView: View {
         .navigationBarHidden(true)
         .nativeSwipeBack()
         .onAppear {
+            followBottom = true
             store.enter(chatID: chatID)
             store.loadHistory(chatID: chatID, limit: 60)
             store.loadChatTitle(chatID: chatID)
@@ -358,23 +383,6 @@ struct ChatView: View {
             .background(message.mine ? m.primaryContainer : m.surfaceHigh)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .frame(maxWidth: 280, alignment: message.mine ? .trailing : .leading)
-                .contextMenu {
-                    Button {
-                        quoteMessage(message)
-                    } label: { Label("引用", systemImage: "text.quote") }
-                    Button {
-                        UIPasteboard.general.string = message.previewText
-                    } label: { Label("复制", systemImage: "doc.on.doc") }
-                    Button { forwarding = message } label: { Label("转发", systemImage: "arrowshape.turn.up.right") }
-                    if message.mine {
-                        Button {
-                            Task {
-                                try? await Api.delete(chatID: message.chatID, seq: message.seq)
-                                store.loadHistory(chatID: message.chatID)
-                            }
-                        } label: { Label("撤回", systemImage: "arrow.uturn.backward") }
-                    }
-                }
         }
     }
 
@@ -482,6 +490,7 @@ struct ChatView: View {
         let draft = quoteDraft
         text = ""
         quoteDraft = nil
+        followBottom = true
         store.send(body, to: chatID, quote: draft)
     }
 
@@ -519,7 +528,9 @@ struct ChatView: View {
                 .onAppear {
                     let top = list.first?.id
                     store.loadOlder(chatID: chatID) {
-                        guard let top else { return }
+                        // 只有用户自己滚到顶部看历史，才需要拿原顶部当锚点回填；
+                        // 刚进会话时保持沉底，别把列表钉在上面。
+                        guard !followBottom, let top else { return }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                             proxy.scrollTo(top, anchor: .top)
                         }
@@ -532,13 +543,53 @@ struct ChatView: View {
         .id("older-\(list.first?.seq ?? 0)")
     }
 
-    private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            if animated {
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
-            } else {
-                proxy.scrollTo("bottom", anchor: .bottom)
+    /// 沉到底部：多点重试，避开 LazyVStack 布局未完成的那一瞬间
+    private func stick(_ proxy: ScrollViewProxy, animated: Bool) {
+        let steps: [Double] = [0, 0.10, 0.30, 0.60, 1.00]
+        for (i, delay) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard followBottom else { return }
+                if animated && i == steps.count - 1 {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                } else {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
+        }
+    }
+
+    /// 用户往上翻历史时停止自动跟随，滑回底部由锚点恢复
+    private var scrollIntent: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                if value.translation.height < -16 { followBottom = false }
+            }
+    }
+
+    /// 长按菜单：所有消息类型统一入口，图片/语音/转发也能引用
+    @ViewBuilder
+    private func menu(_ message: Message) -> some View {
+        Button {
+            quoteMessage(message)
+        } label: { Label("引用", systemImage: "text.quote") }
+
+        Button {
+            UIPasteboard.general.string = message.previewText
+        } label: { Label("复制", systemImage: "doc.on.doc") }
+
+        Button {
+            forwarding = message
+        } label: { Label("转发", systemImage: "arrowshape.turn.up.right") }
+
+        if message.mine {
+            Button {
+                Task {
+                    try? await Api.delete(chatID: message.chatID, seq: message.seq)
+                    store.loadHistory(chatID: message.chatID)
+                }
+            } label: { Label("撤回", systemImage: "arrow.uturn.backward") }
         }
     }
 
@@ -760,8 +811,8 @@ struct SwipeToQuote<Content: View>: View {
     @State private var offset: CGFloat = 0
     @State private var armed = false
 
-    private let trigger: CGFloat = 54
-    private let maxPull: CGFloat = 88
+    private let trigger: CGFloat = 42
+    private let maxPull: CGFloat = 82
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -780,13 +831,14 @@ struct SwipeToQuote<Content: View>: View {
             }
 
             content()
+                .contentShape(Rectangle())
                 .offset(x: offset)
                 .simultaneousGesture(drag)
         }
     }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 16, coordinateSpace: .local)
+        DragGesture(minimumDistance: 10, coordinateSpace: .local)
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
@@ -797,7 +849,10 @@ struct SwipeToQuote<Content: View>: View {
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                if armed, dx < 0, abs(dx) > abs(dy) {
+                // 松手时手指可能已经回弹，用预测终点兜一下
+                let predicted = value.predictedEndTranslation.width
+                let reached = armed || offset < -trigger || predicted < -(trigger + 20)
+                if reached, dx < 0, abs(dx) > abs(dy) {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     onQuote()
                 }
