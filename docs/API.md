@@ -41,7 +41,7 @@ GET  /bootstrap.json    分发配置：主服务器地址、公告、更新、�
 
 * 所有业务调用都是 `{"calls":[{"id":1,"m":"模块.方法","p":{…}}]}`，一次 HTTP 可以带多条（客户端初始同步一次带 6 条）。
 * 传输层是自实现的 **Noise_NK_25519_ChaChaPoly_SHA256**（prologue `ocnext-v3`），应用层不额外加密，但整条 JSON 都在 ChaCha20-Poly1305 里。
-* 鉴权只有一枚 **access_token**，放在 RPC 请求体的 `token` 字段，不走 Header。刷新用 `refresh_token`（`auth.*` 之外没有独立刷新接口，见 §7）。
+* 鉴权只有一枚令牌，放在 RPC 请求体的 `token` 字段，不走 Header。响应里字段名可能是 **`token`**，也可能是 **`access_token`**，两个都要认。刷新用 `refresh_token`（没有独立刷新接口，失效即重登，见 §7）。
 
 ### 1.1 分发与寻址
 
@@ -223,6 +223,38 @@ Body: 加密帧
 
 RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_MEMBER`、`SESSION_REQUIRED`、`REPLAY_DETECTED`、`INVALID_CREDENTIALS`。
 
+### 4.2 字段类型不固定（踩过）
+
+服务端是 Go 写的，部分结构是手工拼 `map`，同一字段在不同接口里类型不一致：
+
+| 字段 | 可能形态 | 后果 |
+|---|---|---|
+| `uid` / `user_id` | number 或 `"10001"` | 只按数字解析会得到 0，`isLoggedIn` 判定失败 |
+| `seq` | number 或字符串 | 消息全被判为 `seq=0` 直接丢弃 |
+| `created_at` / `activity_ms` | 秒或毫秒 | 时间戳差 1000 倍 |
+| `ok` | `true` 或 `1` | 只认 Bool 时整批结果被当成失败 |
+| `deleted` / `pinned` | bool 或 0/1 | 同上 |
+
+所以解析层必须写成「先试 number，再试字符串，最后兜底」，不能假定 `NSNumber`。
+
+### 4.3 常见错误码
+
+| code | 含义 |
+|---|---|
+| `INVALID_CREDENTIALS` | 用户名或密码错 |
+| `USER_NOT_FOUND` / `INVALID_USERNAME` | 账号不存在 / 用户名不合规 |
+| `USERNAME_TAKEN` / `EMAIL_EXISTS` | 用户名或邮箱已被占用 |
+| `EMAIL_REQUIRED` / `INVALID_EMAIL` / `EMAIL_NOT_FOUND` | 缺邮箱或邮箱无效 |
+| `EMAIL_DOMAIN_NOT_ALLOWED` | 邮箱域名不在白名单 |
+| `INVALID_EMAIL_CODE` / `INVALID_CODE` | 验证码错或过期 |
+| `CODE_TOO_FREQUENT` / `FLOOD_WAIT` | 发码 / 调接口太频繁 |
+| `EMAIL_SEND_FAILED` / `EMAIL_NOT_CONFIGURED` | 服务端发信失败 |
+| `NOT_MEMBER` / `NOT_FRIEND` / `CHAT_NOT_FOUND` | 不在群里 / 不是好友 / 会话不存在 |
+| `CANNOT_CHAT_SELF` / `OWNER_CANNOT_LEAVE` | 不能和自己聊 / 群主不能直接退群 |
+| `MEDIA_NOT_UPLOADED` / `CHAT_OR_MEDIA_NOT_FOUND` | 文件没传完 / 资源不存在 |
+| `RED_PACKET_CANNOT_RECALL` | 红包消息不能撤回 |
+| `SESSION_REQUIRED` / `REPLAY_DETECTED` | 加密会话过期 / 计数器重放，重握手即可 |
+
 ---
 
 ## 5. WebSocket 实时通道
@@ -272,7 +304,7 @@ RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_ME
 | 方法 | 需登录 | 参数 |
 |---|---|---|
 | `auth.login` | 否 | `username`, `password`, `model`, `os_version`, `client_version` |
-| `auth.register` | 否 | `username`, `password`, `nickname`（可选 `email`, `email_code`） |
+| `auth.register` | 否 | `username`, `password`, `nickname`, `email`, `email_code`, `model`, `os_version`, `client_version` |
 | `auth.sendEmailCode` | 否 | `email`, `purpose`（`register` / `recover` / `bind`） |
 | `auth.recoverAccount` | 否 | `email`, `email_code` |
 | `auth.resetPassword` | 否 | `email`, `email_code`, `new_password` |
@@ -299,6 +331,19 @@ RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_ME
 ```
 
 `auth.recoverAccount` 返回 `username` / `uid_code` / `nickname`（用于找回后提示）。
+
+> **1.0.28 起注册强制邮箱验证**，实测两种拒绝：
+>
+> ```
+> 不带 email                → {"err":"EMAIL_REQUIRED","msg":"请填写有效的注册邮箱"}
+> email 用 example.com      → {"err":"EMAIL_DOMAIN_NOT_ALLOWED","msg":"仅支持 QQ、163、126、Outlook、Hotmail、Gmail 邮箱"}
+> ```
+>
+> 顺序是：先 `auth.sendEmailCode {email, purpose:"register"}`，拿到 6 位码后再把 `email` + `email_code`
+> 一起交给 `auth.register`。`purpose` 取值 `register` / `reset_password` / `recover_account`。
+
+**令牌字段名不固定**：官方 `saveLogin` 先读 `token`，读不到才读 `access_token`，两个都要认。
+用户资料既可能在顶层、也可能包在 `user` 里；`coins` 与 `coin_balance` 同理。
 
 ### 6.2 用户
 
@@ -521,7 +566,7 @@ theme.publish {zip_media_id, name, description}
 
 ## 7. 鉴权与令牌
 
-* 只认 `access_token`，放在 RPC 请求体的 `token` 字段；WS 的 `hello` 也用它。
+* 令牌放在 RPC 请求体的 `token` 字段；WS 的 `hello` 也用它。响应里可能叫 `token`，也可能叫 `access_token`。
 * 客户端把 token 与过期时间存 SharedPreferences（`oldchat_auth`），`token_exp_sec` 用于判断是否需要刷新。
 * 收到 `UNAUTHORIZED`（HTTP 401 或 `results[].err`）时客户端会：停 WS、停保活服务、清内存状态、删本地账号、清 Noise 会话、清本地缓存。
 * 反编译里没有找到独立的 refresh 接口，`refresh_token` 只被保存；实际失效后走重新登录。
@@ -618,6 +663,10 @@ print(ChaCha20Poly1305(s2c).decrypt(nonce(rc), out[26:], out[:26]))
 9. **分发节点 ≠ 接口节点**：`http://oc.mcl0.cn` 只回 `/bootstrap.json`、`/theme-spec`、`/update/*`，`/v3/keys`、`/v3/rpc`、`/v3/ws` 全是 `404 page not found`。把登录页里那个默认地址直接当接口用，就会看到这条 404。正确姿势：先 GET 它的 `bootstrap.json`，用 `base_url` 建会话；换过主机必须重建 Noise 会话。
 10. **红包金额是整数旧币**：没有小数、没有分。`total_amount` 与 `total_count` 都要自己校验，服务端对 `total_amount < total_count` 只回业务错误。
 11. **主题包有硬上限**：单文件 2 MB、整包 8 MB、条目 64 个，超了客户端本地就拒绝，不会发请求。
+12. **别把「解析失败」写成「格式异常」就完事**：客户端最常见的报错其实是把自己的解析 bug 包装成了服务端的锅。排查顺序是
+    ① 打印解密后的明文（帧头 26 字节 + ChaCha 解出来的 JSON）② 看 `results[0].err` ③ 再看具体字段。
+    1.0.28 的 `EMAIL_REQUIRED`、`token` 字段名差异，都是这样定位的。
+13. **注册现在必须走邮箱**：`auth.register` 不带 `email` 一定失败，且只认 QQ / 163 / 126 / Outlook / Hotmail / Gmail 五个域名。
 
 ---
 
