@@ -138,7 +138,7 @@ struct EmojiTile: View {
         if !item.url.isEmpty { url = item.url; return }
         guard item.mediaID > 0 else { return }
         Task {
-            let link = await Api.mediaURL(chatID: 0, mediaID: item.mediaID)
+            let link = await MediaResolver.shared.resolve(MediaRef.build(scope: 0, mediaID: item.mediaID))
             await MainActor.run { url = link }
         }
     }
@@ -184,7 +184,7 @@ struct EmojiPreviewSheet: View {
             if !item.url.isEmpty { url = item.url; return }
             guard item.mediaID > 0 else { return }
             Task {
-                let link = await Api.mediaURL(chatID: 0, mediaID: item.mediaID)
+                let link = await MediaResolver.shared.resolve(MediaRef.build(scope: 0, mediaID: item.mediaID))
                 await MainActor.run { url = link }
             }
         }

@@ -593,7 +593,8 @@ struct MessageImage: View {
     private func load() {
         guard url.isEmpty else { return }
         Task {
-            let link = await Api.mediaURL(chatID: chatID, mediaID: mediaID)
+            // 走统一解析：签名地址失败会退到带 token 的直连下载
+            let link = await MediaResolver.shared.resolve(MediaRef.build(scope: chatID, mediaID: mediaID))
             await MainActor.run {
                 url = link
                 failed = link.isEmpty
@@ -647,7 +648,7 @@ struct VoiceBubble: View {
             return
         }
         Task {
-            let link = await Api.mediaURL(chatID: chatID, mediaID: mediaID, kind: "voice")
+            let link = await MediaResolver.shared.resolve(MediaRef.build(scope: chatID, mediaID: mediaID, kind: "voice"))
             guard let u = URL(string: link) else { return }
             await MainActor.run {
                 let p = AVPlayer(url: u)
@@ -707,7 +708,7 @@ struct FileBubble: View {
         guard !busy else { return }
         busy = true
         Task {
-            let link = await Api.mediaURL(chatID: chatID, mediaID: mediaID, kind: "orig")
+            let link = await MediaResolver.shared.resolve(MediaRef.build(scope: chatID, mediaID: mediaID))
             guard let remote = URL(string: link),
                   let (data, _) = try? await URLSession.shared.ocData(URLRequest(url: remote)) else {
                 await MainActor.run { busy = false }
