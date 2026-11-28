@@ -6,7 +6,6 @@ struct DiscoverView: View {
     @Environment(\.m3) private var m
 
     @State private var showEmoji = false
-    @State private var showThemes = false
 
     var body: some View {
         NavigationView {
@@ -32,15 +31,9 @@ struct DiscoverView: View {
                         }
                         .buttonStyle(PressStyle())
 
-                        Button { showThemes = true } label: {
+                        Button { showEmoji = true } label: {
                             entry(icon: "face.smiling", title: "表情广场",
                                   subtitle: "发布、收藏聊天里的小图", tint: m.tertiary)
-                        }
-                        .buttonStyle(PressStyle())
-
-                        Button { showEmoji = true } label: {
-                            entry(icon: "square.grid.2x2", title: "我的表情",
-                                  subtitle: "自己上传的表情包", tint: m.secondary)
                         }
                         .buttonStyle(PressStyle())
 
@@ -86,7 +79,6 @@ struct DiscoverView: View {
             .navigationBarHidden(true)
         .nativeSwipeBack()
             .sheet(isPresented: $showEmoji) { EmojiView().environmentObject(store) }
-            .sheet(isPresented: $showThemes) { EmojiPlazaView() }
         }
         .navigationViewStyle(StackNavigationViewStyle())
         .onAppear {

@@ -63,7 +63,7 @@ enum Api {
     private static func save(_ r: [String: Any]) throws -> UserProfile {
         // 服务端把用户对象包在 user 里、令牌叫 token 或 access_token，两种都见过
         let body = r.o("user") ?? r
-        let profile = UserProfile.from(body)
+        var profile = UserProfile.from(body)
 
         var access = r.firstString("access_token", "token")
         if access.isEmpty { access = body.firstString("access_token", "token") }
@@ -103,7 +103,7 @@ enum Api {
         let r = try await Rpc.shared.call("users.me", [:], token: token())
         // 有的版本直接返回用户对象，有的包一层 user
         let body = r.o("user") ?? r
-        let profile = UserProfile.from(body)
+        var profile = UserProfile.from(body)
         // 登录响应里 uid 可能是字符串没解析出来，这里补一次，否则「已登录」判断会一直是 false
         if profile.uid > 0, profile.uid != Prefs.uid { Prefs.uid = profile.uid }
         if !profile.username.isEmpty { Prefs.username = profile.username }

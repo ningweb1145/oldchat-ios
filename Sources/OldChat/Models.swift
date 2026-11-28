@@ -411,9 +411,9 @@ struct ForwardBundle: Equatable {
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
               let text = String(data: data, encoding: .utf8) else {
-            return prefix + "{\"title\":\"聊天记录\",\"items\":[]}"
+            return ForwardBundle.prefix + "{\"title\":\"聊天记录\",\"items\":[]}"
         }
-        return prefix + text
+        return ForwardBundle.prefix + text
     }
 
     static func make(title: String, from messages: [Message], me: UserProfile) -> ForwardBundle {
