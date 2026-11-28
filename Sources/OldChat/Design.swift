@@ -716,11 +716,12 @@ struct M3NavBar: View {
                     }
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
-                    .overlay(alignment: .topTrailing) {
-                        if index == 0 && badge > 0 {
-                            Badge(count: badge).offset(x: -18, y: 0)
-                        }
-                    }
+                    .overlay(
+                        Group {
+                            if index == 0 && badge > 0 {
+                                Badge(count: badge).offset(x: -18, y: 0)
+                            }
+                        }, alignment: .topTrailing)
                 }
                 .buttonStyle(PressStyle())
             }

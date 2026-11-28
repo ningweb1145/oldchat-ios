@@ -351,15 +351,14 @@ struct ComposeMomentView: View {
                                     .frame(maxWidth: .infinity)
                                     .clipped()
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(alignment: .topTrailing) {
+                                    .overlay(
                                         Button {
                                             images.remove(at: idx)
                                         } label: {
                                             Image(systemName: "xmark.circle.fill")
                                                 .foregroundColor(.white)
                                                 .padding(4)
-                                        }
-                                    }
+                                        }, alignment: .topTrailing)
                             }
                         }
                     }

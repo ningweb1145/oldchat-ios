@@ -198,7 +198,7 @@ struct DiagnoseView: View {
         lines.append("令牌 \(Prefs.token.isEmpty ? "无" : String(Prefs.token.prefix(12)) + "…")")
         lines.append("--- 自检 ---")
         for s in steps {
-            lines.append("\(s.ok ? "OK " : "NG ") + s.title + " · " + s.detail)
+            lines.append((s.ok ? "OK " : "NG ") + s.title + " · " + s.detail)
         }
         lines.append("--- 最近请求 ---")
         lines += WireLog.shared.snapshot

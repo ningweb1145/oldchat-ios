@@ -100,7 +100,7 @@ struct ScratchView: View {
             } catch {
                 await MainActor.run {
                     loading = false
-                    error = error.localizedDescription
+                    self.error = error.localizedDescription
                     // 状态接口不可用时仍然允许试一次，服务端会给出真实结果
                     status = ScratchStatus(remaining: 1, usedToday: 0, canPlay: true, maxDaily: 3, reward: 0, text: "")
                 }
