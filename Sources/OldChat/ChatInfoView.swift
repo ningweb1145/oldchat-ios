@@ -66,6 +66,7 @@ struct ChatInfoView: View {
             .sheet(isPresented: $showMemberProfile) {
                 if let member {
                     MemberProfileSheet(uid: member.uid)
+                        .environmentObject(store)
                 }
             }
             .actionSheet(isPresented: $showMemberActions) {
@@ -614,62 +615,7 @@ struct MemberNickSheet: View {
 struct MemberProfileSheet: View {
     let uid: Int
 
-    @Environment(\.presentationMode) private var presentation
-    @Environment(\.m3) private var m
-    @State private var user: UserProfile?
-    @State private var error = ""
-
     var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(spacing: 14) {
-                    if let user {
-                        Avatar(title: user.initials, tint: user.tint, size: 82, url: user.avatar)
-                        Text(user.display)
-                            .font(.system(size: 21, weight: .bold))
-                            .foregroundColor(m.onSurface)
-                        Text("@\(user.username) · UID \(user.uid)")
-                            .font(.system(size: 12))
-                            .foregroundColor(m.onSurfaceVariant)
-                        if !user.title.isEmpty {
-                            Text(user.title)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundColor(m.onPrimaryContainer)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .background(m.primaryContainer)
-                                .clipShape(Capsule())
-                        }
-                        if !user.signature.isEmpty {
-                            Text(user.signature)
-                                .font(.system(size: 13.5))
-                                .foregroundColor(m.onSurface)
-                                .multilineTextAlignment(.center)
-                                .padding(.top, 4)
-                        }
-                    } else if error.isEmpty {
-                        ProgressView().padding(.top, 40)
-                    } else {
-                        EmptyHint(icon: "person.crop.circle.badge.questionmark", text: error)
-                    }
-                }
-                .padding(20)
-            }
-            .background(m.surface.ignoresSafeArea())
-            .navigationBarTitle("资料", displayMode: .inline)
-            .navigationBarItems(trailing: Button("关闭") { presentation.wrappedValue.dismiss() })
-        }
-        .onAppear(perform: load)
-    }
-
-    private func load() {
-        Task {
-            do {
-                let u = try await Api.user(uid: uid)
-                await MainActor.run { user = u }
-            } catch {
-                await MainActor.run { self.error = error.localizedDescription }
-            }
-        }
+        UserProfileSheet(uid: uid)
     }
 }

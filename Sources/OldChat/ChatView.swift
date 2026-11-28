@@ -24,8 +24,10 @@ struct ChatView: View {
     @State private var viewer: String?
     @State private var showAttach = false
     @State private var keyboardUp = false
-    @State private var profileUID: Int?
+    @State private var profileTarget: ProfileTarget?
     @State private var openedForward: ForwardBundle?
+    /// 正在引用的消息（输入框上方的草稿条）
+    @State private var quoteDraft: QuoteInfo?
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
@@ -36,6 +38,8 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 10) {
+                        historyHeader(proxy)
+
                         ForEach(Array(list.enumerated()), id: \.element.id) { index, message in
                             if showTime(index) {
                                 Text(Fmt.messageTime(message.createdAt))
@@ -44,8 +48,12 @@ struct ChatView: View {
                                     .padding(.vertical, 4)
                                     .frame(maxWidth: .infinity)
                             }
-                            row(message, previous: index > 0 ? list[index - 1] : nil)
-                                .id(message.id)
+                            SwipeToQuote {
+                                quoteMessage(message)
+                            } content: {
+                                row(message, previous: index > 0 ? list[index - 1] : nil)
+                            }
+                            .id(message.id)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
@@ -79,7 +87,7 @@ struct ChatView: View {
         .nativeSwipeBack()
         .onAppear {
             store.enter(chatID: chatID)
-            store.loadHistory(chatID: chatID)
+            store.loadHistory(chatID: chatID, limit: 60)
             store.loadChatTitle(chatID: chatID)
             markRead()
         }
@@ -143,9 +151,9 @@ struct ChatView: View {
                                        set: { viewer = $0?.id })) { ref in
             ImageViewer(url: ref.id)
         }
-        .sheet(item: Binding(get: { profileUID.map { IntRef(id: $0) } },
-                             set: { profileUID = $0?.id })) { ref in
-            MemberProfileSheet(uid: ref.id).environmentObject(store)
+        .sheet(item: $profileTarget) { target in
+            UserProfileSheet(uid: target.uid, name: target.name, avatar: target.avatar)
+                .environmentObject(store)
         }
         .sheet(item: Binding(get: { openedForward.map { ForwardRef(bundle: $0) } },
                              set: { _ in openedForward = nil })) { ref in
@@ -252,7 +260,11 @@ struct ChatView: View {
                     Spacer(minLength: 46)
                 } else if previous?.senderID != message.senderID {
                     Button {
-                        if message.senderID > 0 { profileUID = message.senderID }
+                        if message.senderID > 0 {
+                            profileTarget = ProfileTarget(uid: message.senderID,
+                                                          name: message.senderName,
+                                                          avatar: message.senderAvatar)
+                        }
                     } label: {
                         Avatar(title: message.senderName.isEmpty ? "?" : String(message.senderName.prefix(1)),
                                tint: Palette.forID(message.senderID), size: 34,
@@ -348,6 +360,9 @@ struct ChatView: View {
             .frame(maxWidth: 280, alignment: message.mine ? .trailing : .leading)
                 .contextMenu {
                     Button {
+                        quoteMessage(message)
+                    } label: { Label("引用", systemImage: "text.quote") }
+                    Button {
                         UIPasteboard.general.string = message.previewText
                     } label: { Label("复制", systemImage: "doc.on.doc") }
                     Button { forwarding = message } label: { Label("转发", systemImage: "arrowshape.turn.up.right") }
@@ -366,7 +381,36 @@ struct ChatView: View {
     // MARK: 输入区
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        VStack(spacing: 0) {
+            if let draft = quoteDraft {
+                HStack(spacing: 9) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(m.primary)
+                        .frame(width: 3, height: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("引用 \(draft.name.isEmpty ? "消息" : draft.name)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(m.primary)
+                        Text(draft.text)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(m.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        quoteDraft = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(m.onSurfaceVariant.opacity(0.8))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(m.surfaceHigh)
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
             Button {
                 showAttach = true
             } label: {
@@ -421,9 +465,10 @@ struct ChatView: View {
                 .cancel(Text("取消")),
             ])
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+        }
         .background(m.surface)
     }
 
@@ -434,8 +479,57 @@ struct ChatView: View {
     private func send() {
         guard canSend else { return }
         let body = text
+        let draft = quoteDraft
         text = ""
-        store.send(body, to: chatID)
+        quoteDraft = nil
+        store.send(body, to: chatID, quote: draft)
+    }
+
+    /// 左滑 / 长按「引用」：把这条消息做成引用草稿
+    private func quoteMessage(_ message: Message) {
+        let who = message.mine
+            ? (store.me.display.isEmpty ? "我" : store.me.display)
+            : (message.senderName.isEmpty ? name(for: message.senderID) : message.senderName)
+        var text = message.previewText
+        if text.count > 120 { text = String(text.prefix(120)) + "…" }
+        quoteDraft = QuoteInfo(name: who, text: text, uid: message.senderID)
+    }
+
+    /// 列表顶部：滚动到这里自动往前翻一页
+    @ViewBuilder
+    private func historyHeader(_ proxy: ScrollViewProxy) -> some View {
+        Group {
+            if store.hasMore[chatID] == false {
+                Text("没有更早的消息了")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(m.onSurfaceVariant.opacity(0.8))
+            } else {
+                HStack(spacing: 6) {
+                    if store.loadingOlder[chatID] == true {
+                        ProgressView().scaleEffect(0.65)
+                        Text("正在加载更早的消息…")
+                    } else {
+                        Image(systemName: "arrow.up.circle")
+                        Text("上滑加载更早的消息")
+                    }
+                    Text("") // 占位保持宽度稳定
+                }
+                .font(.system(size: 10.5))
+                .foregroundColor(m.onSurfaceVariant)
+                .onAppear {
+                    let top = list.first?.id
+                    store.loadOlder(chatID: chatID) {
+                        guard let top else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            proxy.scrollTo(top, anchor: .top)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .id("older-\(list.first?.seq ?? 0)")
     }
 
     private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
@@ -632,32 +726,15 @@ struct FileBubble: View {
 
 // MARK: - 辅助
 
+struct ProfileTarget: Identifiable {
+    let uid: Int
+    var name: String = ""
+    var avatar: String = ""
+    var id: Int { uid }
+}
+
 struct PacketRef: Identifiable { let id: String }
 struct URLRef: Identifiable { let id: String }
-
-struct ImageViewer: View {
-    let url: String
-    @Environment(\.presentationMode) private var presentation
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            WebImage(url: url, contentMode: .fit)
-                .ignoresSafeArea()
-            Button {
-                presentation.wrappedValue.dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Color.white.opacity(0.18))
-                    .clipShape(Circle())
-            }
-            .padding(20)
-        }
-    }
-}
 
 struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
@@ -667,4 +744,64 @@ struct ActivityView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+
+// MARK: - 左滑引用
+
+/// 消息行左滑露出「引用」，松手超过阈值就进入引用草稿。
+/// SwiftUI 的 swipeActions 只能在 List 里用，这里手势模拟一套。
+struct SwipeToQuote<Content: View>: View {
+    var onQuote: () -> Void
+    @ViewBuilder var content: () -> Content
+
+    @Environment(\.m3) private var m
+    @State private var offset: CGFloat = 0
+    @State private var armed = false
+
+    private let trigger: CGFloat = 54
+    private let maxPull: CGFloat = 88
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if offset < -4 {
+                HStack(spacing: 5) {
+                    Image(systemName: "text.quote")
+                        .font(.system(size: 14, weight: .bold))
+                    if armed {
+                        Text("松手引用")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                }
+                .foregroundColor(m.primary)
+                .padding(.trailing, 18)
+                .opacity(Double(min(1, -offset / 40)))
+            }
+
+            content()
+                .offset(x: offset)
+                .simultaneousGesture(drag)
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .local)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard dx < 0, abs(dx) > abs(dy) * 1.35 else { return }
+                offset = max(-maxPull, dx)
+                armed = offset < -trigger
+            }
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if armed, dx < 0, abs(dx) > abs(dy) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onQuote()
+                }
+                armed = false
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) { offset = 0 }
+            }
+    }
 }

@@ -155,107 +155,12 @@ struct ContactsView: View {
 struct FriendDetailView: View {
     let friend: Friend
 
-    @EnvironmentObject private var store: Store
-    @Environment(\.m3) private var m
-    @Environment(\.presentationMode) private var presentation
-
-    @State private var profile: UserProfile?
-    @State private var showRemark = false
-    @State private var remark = ""
-    @State private var showDelete = false
-    @State private var chatTarget: Int?
-    @State private var showMoments = false
-
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                VStack(spacing: 10) {
-                    Avatar(title: (profile?.initials ?? friend.initials),
-                           tint: (profile?.tint ?? friend.tint), size: 84,
-                           url: (profile?.avatar ?? friend.avatar), online: friend.online)
-                    Text(friend.display)
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundColor(m.onSurface)
-                    Text("@\(friend.username) · UID \(friend.uid)")
-                        .font(.system(size: 12))
-                        .foregroundColor(m.onSurfaceVariant)
-                    if let title = profile?.title, !title.isEmpty {
-                        Text(title)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(m.onPrimaryContainer)
-                            .padding(.horizontal, 9).padding(.vertical, 3)
-                            .background(m.primaryContainer).clipShape(Capsule())
-                    }
-                    if let sig = profile?.signature, !sig.isEmpty {
-                        Text(sig)
-                            .font(.system(size: 13))
-                            .foregroundColor(m.onSurface)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 2)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
-                .m3Card(m, radius: M3Shape.xlarge)
-
-                HStack(spacing: 10) {
-                    M3Button(title: "发消息", icon: "bubble.left", fullWidth: true) {
-                        store.openDirect(peer: friend.uid) { id in
-                            chatTarget = id
-                        }
-                    }
-                    M3Button(title: "朋友圈", icon: "photo.on.rectangle", kind: .tonal, fullWidth: true) {
-                        showMoments = true
-                    }
-                }
-
-                VStack(spacing: 0) {
-                    M3Row(icon: "tag", title: "设置备注", detail: friend.remark) {
-                        remark = friend.remark
-                        showRemark = true
-                    }
-                    Rectangle().fill(m.outlineVariant.opacity(0.6)).frame(height: 1).padding(.leading, 66)
-                    M3Row(icon: "person.badge.minus", title: "删除好友", iconTint: m.error) {
-                        showDelete = true
-                    }
-                }
-                .m3Card(m)
-            }
-            .padding(16)
-            .padding(.bottom, 30)
-        }
-        .background(m.surface.ignoresSafeArea())
-        .navigationBarTitle("", displayMode: .inline)
-        .sheet(isPresented: $showRemark) {
-            RemarkSheet(friend: friend, text: remark) { await store.loadFriends() }
-        }
-        .sheet(isPresented: $showMoments) {
-            UserMomentsView(uid: friend.uid, name: friend.display)
-        }
-        .sheet(item: Binding(get: { chatTarget.map { IntRef(id: $0) } },
-                             set: { chatTarget = $0?.id })) { ref in
-            ChatView(chatID: ref.id, title: friend.display, isGroup: false)
-                .environmentObject(store)
-        }
-        .alert(isPresented: $showDelete) {
-            Alert(title: Text("删除好友？"),
-                  message: Text("聊天记录不会删除，但对方会从通讯录消失。"),
-                  primaryButton: .destructive(Text("删除")) {
-                      Task {
-                          try? await Api.deleteFriend(uid: friend.uid)
-                          await store.loadFriends()
-                          await MainActor.run { presentation.wrappedValue.dismiss() }
-                      }
-                  },
-                  secondaryButton: .cancel(Text("取消")))
-        }
-        .onAppear {
-            Task {
-                if let p = try? await Api.user(uid: friend.uid) {
-                    await MainActor.run { profile = p }
-                }
-            }
-        }
+        UserProfileView(uid: friend.uid,
+                        fallbackName: friend.display,
+                        fallbackAvatar: friend.avatar,
+                        onlineHint: friend.online,
+                        isSheet: false)
     }
 }
 
@@ -310,6 +215,7 @@ struct NewFriendsView: View {
     @Environment(\.m3) private var m
 
     @State private var busyID = 0
+    @State private var detailUID: Int?
 
     var body: some View {
         NavigationView {
@@ -365,6 +271,8 @@ struct NewFriendsView: View {
                             }
                             .padding(12)
                             .m3Card(m)
+                            .contentShape(Rectangle())
+                            .onTapGesture { detailUID = req.fromUID }
                         }
                     }
                 }
@@ -373,6 +281,10 @@ struct NewFriendsView: View {
             .background(m.surface.ignoresSafeArea())
             .navigationBarTitle("新的朋友", displayMode: .inline)
             .navigationBarItems(trailing: Button("关闭") { presentation.wrappedValue.dismiss() })
+            .sheet(item: Binding(get: { detailUID.map { IntRef(id: $0) } },
+                                 set: { detailUID = $0?.id })) { ref in
+                UserProfileSheet(uid: ref.id).environmentObject(store)
+            }
         }
         .onAppear {
             Task { await store.loadRequests() }
@@ -434,35 +346,33 @@ struct UserSearchView: View {
                             EmptyHint(icon: "magnifyingglass", text: q.isEmpty ? "输入用户名找人" : "没有找到这个人")
                         }
                         ForEach(results, id: \.uid) { user in
-                            HStack(spacing: 12) {
-                                Avatar(title: user.initials, tint: user.tint, size: 46, url: user.avatar)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(user.display)
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                        .foregroundColor(m.onSurface)
-                                    Text("@\(user.username) · UID \(user.uid)")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(m.onSurfaceVariant)
-                                }
-                                Spacer()
-                                if store.friends.contains(where: { $0.uid == user.uid }) {
-                                    Text("已是好友")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(m.onSurfaceVariant)
-                                } else {
-                                    Button {
-                                        target = user
-                                    } label: {
-                                        Text("加好友")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundColor(m.onPrimary)
-                                            .padding(.horizontal, 12).frame(height: 32)
-                                            .background(m.primary).clipShape(Capsule())
+                            Button {
+                                target = user
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Avatar(title: user.initials, tint: user.tint, size: 46, url: user.avatar)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(user.display)
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                            .foregroundColor(m.onSurface)
+                                        Text("@\(user.username) · UID \(user.uid)")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(m.onSurfaceVariant)
                                     }
+                                    Spacer()
+                                    if store.friends.contains(where: { $0.uid == user.uid }) {
+                                        Text("已是好友")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(m.onSurfaceVariant)
+                                    }
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(m.onSurfaceVariant.opacity(0.7))
                                 }
+                                .padding(12)
+                                .m3Card(m)
                             }
-                            .padding(12)
-                            .m3Card(m)
+                            .buttonStyle(PressStyle())
                         }
                     }
                     .padding(16)
@@ -472,11 +382,8 @@ struct UserSearchView: View {
             .navigationBarTitle("加好友", displayMode: .inline)
             .navigationBarItems(trailing: Button("关闭") { presentation.wrappedValue.dismiss() })
             .sheet(item: $target) { user in
-                AddFriendSheet(user: user) {
-                    Task {
-                        await store.loadRequests()
-                    }
-                }
+                UserProfileSheet(uid: user.uid, name: user.display, avatar: user.avatar)
+                    .environmentObject(store)
             }
         }
     }

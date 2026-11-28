@@ -280,9 +280,28 @@ struct MomentImages: View {
 
     private var ids: [Int] { moment.mediaIDs }
 
+    private var hasImages: Bool { !moment.images.isEmpty || !moment.mediaIDs.isEmpty }
+
+    /// 服务端给的是 ocmedia 引用 / 相对路径 / media_id，三种都要能落到图片上
+    private var refs: [String] {
+        var out: [String] = []
+        for url in moment.images where !url.isEmpty { out.append(url) }
+        if out.isEmpty {
+            out = ids.map { MediaRef.build(scope: 0, mediaID: $0) }
+        }
+        return out
+    }
+
     var body: some View {
         Group {
-            if !urls.isEmpty {
+            if urls.isEmpty && hasImages {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(m.surfaceHighest)
+                    .frame(height: 120)
+                    .overlay(
+                        ProgressView().scaleEffect(0.8)
+                    )
+            } else if !urls.isEmpty {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: urls.count == 1 ? 1 : 3),
                           spacing: 5) {
                     ForEach(Array(urls.enumerated()), id: \.offset) { _, url in
@@ -300,14 +319,21 @@ struct MomentImages: View {
     }
 
     private func load() {
-        if !moment.images.isEmpty {
-            urls = moment.images
-            return
+        let targets = refs
+        guard !targets.isEmpty else { return }
+        if !moment.images.isEmpty, moment.images == targets {
+            // 已经是 http 地址的先用上，别等换址
+            urls = targets
         }
-        guard !ids.isEmpty else { return }
         Task {
-            let list = await Api.mediaURLs(chatID: 0, mediaIDs: ids)
-            await MainActor.run { urls = list.filter { !$0.isEmpty } }
+            // 批量换签名地址（scope 0 = 公共媒体），失败会退到带 token 直连
+            await MediaResolver.shared.prefetch(targets)
+            var out: [String] = []
+            for ref in targets {
+                let real = await MediaResolver.shared.resolve(ref)
+                out.append(real.isEmpty ? ref : real)
+            }
+            await MainActor.run { urls = out }
         }
     }
 }

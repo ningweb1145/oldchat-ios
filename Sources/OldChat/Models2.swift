@@ -214,14 +214,47 @@ struct Moment: Identifiable, Equatable {
         let user = raw.o("user") ?? raw.o("author") ?? [:]
         let uid = user.firstInt("uid", "user_id") == 0 ? raw.firstInt("user_id", "uid") : user.firstInt("uid", "user_id")
         let ms = jsonDouble(raw["created_at"]) ?? jsonDouble(raw["ts"]) ?? 0
-        let ids = (raw["media_ids"] as? [Any])?.compactMap { jsonInt($0) } ?? []
-        var urls: [String] = []
-        for key in ["images", "media_urls", "urls"] {
-            if let list = raw[key] as? [String] { urls = list }
-            if let list = raw[key] as? [[String: Any]] {
-                urls = list.compactMap { $0.firstString("url", "src") }
+
+        // 图片字段各版本不统一：media_ids 可能是数字或数字字符串，
+        // media / attachments 可能是对象数组（media_id + url）。
+        // 以前只认 images/media_urls/urls 的纯字符串，接口一换字段整组图就丢了。
+        var ids: [Int] = []
+        for key in ["media_ids", "image_ids", "medias"] {
+            guard let list = raw[key] as? [Any] else { continue }
+            for item in list {
+                if let n = jsonInt(item), n > 0 {
+                    if !ids.contains(n) { ids.append(n) }
+                } else if let dict = item as? [String: Any] {
+                    let n = dict.firstInt("media_id", "id")
+                    if n > 0, !ids.contains(n) { ids.append(n) }
+                }
             }
         }
+
+        var urls: [String] = []
+        for key in ["images", "media_urls", "urls", "media", "attachments", "files"] {
+            if let list = raw[key] as? [String] {
+                for item in list where !item.isEmpty && !urls.contains(item) { urls.append(item) }
+            }
+            if let list = raw[key] as? [[String: Any]] {
+                for dict in list {
+                    let url = dict.firstString("url", "src", "thumb_url", "original_url")
+                    if !url.isEmpty, !urls.contains(url) { urls.append(url) }
+                    let n = dict.firstInt("media_id", "id")
+                    if n > 0, !ids.contains(n) { ids.append(n) }
+                }
+            }
+        }
+        // 有些版本把纯数字的 media_id 当成 url 字符串塞进 images
+        var cleaned: [String] = []
+        for item in urls {
+            if !MediaRef.isRef(item), let n = Int(item), n > 0 {
+                if !ids.contains(n) { ids.append(n) }
+            } else {
+                cleaned.append(item)
+            }
+        }
+        urls = cleaned
         let comments = raw.arr("comments").compactMap { MomentComment.from($0) }
         var m = Moment()
         m.id = mid

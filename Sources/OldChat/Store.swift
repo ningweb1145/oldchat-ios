@@ -27,6 +27,10 @@ final class Store: ObservableObject {
     @Published var typing: [Int: Int] = [:]
     /// chatID → 服务端给的真实标题（会话列表里的 title 可能是空的）
     @Published var chatTitles: [Int: String] = [:]
+    /// chatID → 还有没有更早的历史（nil 视为还有）
+    @Published var hasMore: [Int: Bool] = [:]
+    /// chatID → 是否正在向前翻历史
+    @Published var loadingOlder: [Int: Bool] = [:]
 
     private var toastToken = 0
     private var pollTimer: Timer?
@@ -408,33 +412,95 @@ final class Store: ObservableObject {
     }
 
     func loadHistory(chatID: Int, before: Int = 0, limit: Int = 40) {
+        // 先把本地缓存画出来，冷启动也不会一片空白
+        if before == 0, (messages[chatID] ?? []).isEmpty {
+            let cached = MessageCache.load(chatID: chatID)
+            if !cached.isEmpty { messages[chatID] = cached }
+        }
+
         Task {
             do {
                 let list = try await Api.history(chatID: chatID, before: before, limit: limit)
                 let avatars = list.map { $0.senderAvatar }
                 await MainActor.run {
                     if before == 0 {
-                        self.messages[chatID] = list
+                        // 网络回来的“最近 N 条” + 本地更早的记录合并，不能直接覆盖
+                        let older = (self.messages[chatID] ?? []).filter { old in
+                            !list.contains(where: { $0.seq == old.seq })
+                        }
+                        let merged = (list + older).sorted { $0.seq < $1.seq }
+                        self.messages[chatID] = merged
+                        if self.hasMore[chatID] == nil { self.hasMore[chatID] = list.count >= limit }
+                        MessageCache.save(merged, chatID: chatID)
                     } else {
-                        let existing = Set((self.messages[chatID] ?? []).map { $0.id })
-                        let fresh = list.filter { !existing.contains($0.id) }
-                        self.messages[chatID] = (fresh + (self.messages[chatID] ?? [])).sorted { $0.seq < $1.seq }
+                        self.mergeOlder(list, chatID: chatID)
                     }
                 }
                 // 先把消息画出来，头像地址在后台换
                 Task { await MediaResolver.shared.prefetch(avatars) }
             } catch {
-                await MainActor.run { self.show(error.localizedDescription) }
+                await MainActor.run {
+                    // 有缓存就别弹错误，静默用离线的
+                    if (self.messages[chatID] ?? []).isEmpty {
+                        self.show(error.localizedDescription)
+                    }
+                }
             }
         }
     }
 
-    func send(_ text: String, to chatID: Int) {
-        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return }
+    /// 向前翻一页历史（滚动到顶部时自动调）
+    func loadOlder(chatID: Int, done: (() -> Void)? = nil) {
+        if loadingOlder[chatID] == true { return }
+        if hasMore[chatID] == false { done?(); return }
+        let current = messages[chatID] ?? []
+        let minSeq = current.map { $0.seq }.min() ?? 0
+        guard minSeq > 0 else {
+            // 本地还没有消息，先按最新一页拉
+            loadHistory(chatID: chatID, limit: 50)
+            done?()
+            return
+        }
+        loadingOlder[chatID] = true
         Task {
             do {
-                if let message = try await Api.sendRich(chatID: chatID, type: 1, body: body) {
+                let list = try await Api.history(chatID: chatID, before: minSeq, limit: 50)
+                await MainActor.run {
+                    self.loadingOlder[chatID] = false
+                    self.hasMore[chatID] = list.count >= 50
+                    self.mergeOlder(list, chatID: chatID)
+                    done?()
+                }
+                let avatars = list.map { $0.senderAvatar }
+                Task { await MediaResolver.shared.prefetch(avatars) }
+            } catch {
+                await MainActor.run {
+                    self.loadingOlder[chatID] = false
+                    self.show(error.localizedDescription)
+                    done?()
+                }
+            }
+        }
+    }
+
+    private func mergeOlder(_ list: [Message], chatID: Int) {
+        guard !list.isEmpty else { return }
+        let current = messages[chatID] ?? []
+        let known = Set(current.map { $0.id })
+        let fresh = list.filter { !known.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        let merged = (fresh + current).sorted { $0.seq < $1.seq }
+        messages[chatID] = merged
+        MessageCache.save(merged, chatID: chatID)
+    }
+
+    func send(_ text: String, to chatID: Int, quote: QuoteInfo? = nil) {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        let encoded = Rich.encode(text: body, quote: quote)
+        Task {
+            do {
+                if let message = try await Api.sendRich(chatID: chatID, type: 1, body: encoded) {
                     await MainActor.run { self.append(message) }
                 } else {
                     self.loadHistory(chatID: chatID)
@@ -661,7 +727,9 @@ final class Store: ObservableObject {
         var list = messages[message.chatID] ?? []
         guard !list.contains(where: { $0.id == message.id }) else { return }
         list.append(message)
-        messages[message.chatID] = list.sorted { $0.seq < $1.seq }
+        let merged = list.sorted { $0.seq < $1.seq }
+        messages[message.chatID] = merged
+        MessageCache.save(merged, chatID: message.chatID)
     }
 
     private func bump(chatID: Int, preview: String) {

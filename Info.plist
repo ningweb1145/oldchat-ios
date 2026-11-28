@@ -24,16 +24,19 @@
     <string>APPL</string>
 
     <key>CFBundleShortVersionString</key>
-    <string>2.1.0</string>
+    <string>2.2.0</string>
 
     <key>CFBundleVersion</key>
-    <string>11</string>
+    <string>12</string>
 
     <key>LSRequiresIPhoneOS</key>
     <true/>
 
     <key>NSPhotoLibraryUsageDescription</key>
     <string>从相册选择图片，发送到聊天或发朋友圈。</string>
+
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>把聊天里保存的图片存到相册。</string>
 
     <key>NSMicrophoneUsageDescription</key>
     <string>录制语音消息。</string>

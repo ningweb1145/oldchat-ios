@@ -52,6 +52,12 @@ final class MediaResolver {
     func resolve(_ raw: String) async -> String {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
+        // 相对路径（/v3/media/download?...）：补上接口域名和 token
+        if text.hasPrefix("/") { return MediaResolver.absolutize(text) }
+        // 只有一串数字时当作公共 media_id
+        if !MediaRef.isRef(text), let n = Int(text), n > 0, text.count <= 9 {
+            return await resolve(MediaRef.build(scope: 0, mediaID: n))
+        }
         guard MediaRef.isRef(text) else { return text }
         if let hit = cached(text) { return hit }
 
@@ -116,6 +122,17 @@ final class MediaResolver {
         if !Prefs.token.isEmpty { items.append(URLQueryItem(name: "token", value: Prefs.token)) }
         comps?.queryItems = items
         return comps?.url?.absoluteString ?? ""
+    }
+
+    /// 相对路径补全 + 带 token（朋友圈图片有时给的是 /v3/media/download 这种路径）
+    static func absolutize(_ path: String) -> String {
+        let base = Prefs.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var full = path.hasPrefix("http") ? path : base + (path.hasPrefix("/") ? path : "/" + path)
+        if !full.contains("token="), !Prefs.token.isEmpty,
+           let token = Prefs.token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            full += (full.contains("?") ? "&" : "?") + "token=" + token
+        }
+        return full
     }
 
     /// 批量换地址：列表一次进 10 个头像时，逐个 resolve 会打 10 次 RPC，

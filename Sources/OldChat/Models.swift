@@ -267,6 +267,19 @@ struct QuoteInfo: Equatable {
     var uid: Int
 }
 
+/// 发送引用消息：正文是 `{"text":"…","quote":{"from_uid":…,"from_name":"…","text":"…"}}`
+enum Rich {
+    static func encode(text: String, quote: QuoteInfo?) -> String {
+        guard let q = quote, !(q.name.isEmpty && q.text.isEmpty) else { return text }
+        var quoteObj: [String: Any] = ["from_name": q.name, "text": q.text]
+        if q.uid > 0 { quoteObj["from_uid"] = q.uid }
+        let obj: [String: Any] = ["text": text, "quote": quoteObj]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+              let out = String(data: data, encoding: .utf8) else { return text }
+        return out
+    }
+}
+
 // MARK: - 正文清洗 / 转发包
 
 /// 会话列表的 last_preview 可能是纯文本、引用 JSON，也可能是转发包，
