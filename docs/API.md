@@ -6,7 +6,7 @@
 > 文档基于反编译代码 + 对线上服务器的实测（握手、`sys.getServerKeys`、`auth.login` 均跑通）
 >
 > 相比 1.0.23 的增量：**新增红包（`redpacket.*`）与 UI 主题市场（`theme.*`）两套接口**，
-> 方法总数 52 → 66（1.0.23 里已存在但上一版文档漏收的 `titles.*`、`me.checkin`、
+> 方法总数 52 → 68（1.0.23 里已存在但上一版文档漏收的 `titles.*`、`me.checkin`、
 > `me.scratch.*`、`users.get`、`chat.members.diff` 也一并补齐）。
 > **地址分两层**：`http://oc.mcl0.cn` 只是分发节点，跑接口的是它下发的 `base_url`，混用会 404。
 
@@ -260,10 +260,11 @@ RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_ME
 
 ---
 
-## 6. RPC 方法清单（66 个）
+## 6. RPC 方法清单（68 个）
 
 > `p` 为参数对象；「需登录」列表示必须带 `token`。
-> 方法名不是猜的：对线上服务端批量发了一遍，全部命中路由（返回 `UNAUTHORIZED` 而不是 `UNKNOWN_METHOD`），另加一个 `no.suchMethod` 做对照，确实返回 `UNKNOWN_METHOD`。
+> 方法名不是猜的：把 dex 里所有 `a.b` 形态的常量按模块前缀筛出来，逐条对线上服务端打了一遍。68 个命中路由（返回 `UNAUTHORIZED` / `INVALID_*` 而不是 `UNKNOWN_METHOD`），另加一个 `no.suchMethod` 做对照确认返回 `UNKNOWN_METHOD`。
+> 反例：`contacts.add`、`contacts.refresh`、`me.profile`、`me.downloads` 这些看着像接口，其实是主题包里的**图标槽位名**，服务端一律回 `UNKNOWN_METHOD`，不要当接口用。
 > 标注「客户端解析」的返回结构来自反编译里的读取代码，服务端多返回的字段会被忽略。
 
 ### 6.1 认证
@@ -537,7 +538,7 @@ Content-Type: application/json; charset=UTF-8
 明文 JSON（不加密），字段来自 `CrashReporter.Report`：
 
 ```json
-{"occurred_at":1795867517824,"app_version":"1.0.23-dev","version_code":10023,
+{"occurred_at":1795867517824,"app_version":"1.0.28-dev","version_code":10028,
  "android_sdk":26,"android_release":"8.0.0","device_brand":"Xiaomi","device_model":"MI 6",
  "thread":"main","server_host":"http://39.106.204.155","uid":"10001","username":"alice",
  "stacktrace":"java.lang.RuntimeException: …"}
@@ -554,7 +555,7 @@ import hashlib, hmac, json, struct, urllib.request
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
-BASE = "http://39.106.204.155"
+BASE = "http://39.106.204.155"   # 由 oc.mcl0.cn/bootstrap.json 的 base_url 下发，别写分发节点
 PROLOGUE = b"ocnext-v3"
 PROTOCOL = b"Noise_NK_25519_ChaChaPoly_SHA256"
 
