@@ -109,7 +109,11 @@ final class Store: ObservableObject {
         do {
             let (profile, dialogs, friends) = try await Api.bootstrapSync()
             await MainActor.run {
-                if let profile { self.me = profile }
+                if let profile {
+                    self.me = profile
+                    if Prefs.uid == 0, profile.uid > 0 { Prefs.uid = profile.uid }
+                }
+                if !self.loggedIn, Prefs.loggedIn { self.loggedIn = true }
                 self.dialogs = dialogs.sorted { $0.activity > $1.activity }
                 self.friends = friends
             }
