@@ -378,27 +378,40 @@ struct ForwardBundle: Equatable {
 
     var previewLine: String { "[聊天记录] \(title)" }
 
+    private static func jsonObject(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj
+    }
+
     static func parse(_ raw: String) -> ForwardBundle? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        var payload = ""
+        var payload: [String: Any]?
+
         if text.hasPrefix(prefix) {
-            payload = String(text.dropFirst(prefix.count))
-        } else if text.hasPrefix("{"), let data = text.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            // 兼容 forward / forward_v2 两种信封
-            if let inner = obj["forward_v2"] as? [String: Any] { payload = jsonString(inner) }
-            else if let inner = obj["forward"] as? [String: Any] { payload = jsonString(inner) }
-            else { return nil }
-        } else {
-            return nil
+            payload = jsonObject(String(text.dropFirst(prefix.count)))
+        } else if text.hasPrefix("{"), let root = jsonObject(text) {
+            // 兼容三种信封：forward_v2 / forward / 裸的 {title, items}
+            if let inner = root["forward_v2"] as? [String: Any] {
+                payload = inner
+            } else if let inner = root["forward"] as? [String: Any] {
+                payload = inner
+            } else if let innerText = root["forward_v2"] as? String {
+                payload = jsonObject(innerText)
+            } else if root["items"] is [[String: Any]] {
+                payload = root
+            }
         }
-        guard let data = payload.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+
+        guard let obj = payload else { return nil }
+        let list = (obj["items"] as? [[String: Any]]) ?? (obj["messages"] as? [[String: Any]]) ?? []
+        // 没有 items 的 JSON 不算转发包，避免把普通富文本误判
+        guard !list.isEmpty else { return nil }
+
         var bundle = ForwardBundle()
         let title = jsonString(obj["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { bundle.title = title }
         bundle.verified = jsonBool(obj["verified"]) ?? false
-        let list = (obj["items"] as? [[String: Any]]) ?? (obj["messages"] as? [[String: Any]]) ?? []
         bundle.items = list.compactMap { ForwardItem.from($0) }
         return bundle
     }
