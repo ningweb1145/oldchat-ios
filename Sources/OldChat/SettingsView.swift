@@ -24,9 +24,7 @@ struct SettingsView: View {
                         HStack {
                             Text("服务器")
                             Spacer()
-                            Text(Prefs.baseHost
-                                    .replacingOccurrences(of: "https://", with: "")
-                                    .replacingOccurrences(of: "http://", with: ""))
+                            Text(Prefs.addressSummary)
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                         }

@@ -47,6 +47,7 @@ enum Api {
         Prefs.avatar = profile.avatar
         Prefs.signature = profile.signature
         if let pts = (r["pts"] as? NSNumber)?.intValue { Prefs.pts = pts }
+        if let coins = (r["coin_balance"] as? NSNumber)?.intValue { Prefs.coins = coins }
         return profile
     }
 

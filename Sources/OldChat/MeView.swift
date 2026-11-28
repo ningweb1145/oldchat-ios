@@ -6,6 +6,8 @@ struct MeView: View {
 
     @State private var showSettings = false
     @State private var confirmLogout = false
+    @State private var checkingIn = false
+    @State private var coins = Prefs.coins
 
     var body: some View {
         NavigationView {
@@ -17,17 +19,21 @@ struct MeView: View {
                         profileCard
 
                         VStack(spacing: 0) {
+                            item(icon: "calendar.badge.plus",
+                                 title: "每日签到",
+                                 detail: coins > 0 ? "\(coins) 旧币" : "领旧币") {
+                                checkin()
+                            }
+                            divider
                             item(icon: "gearshape", title: "设置", detail: "") {
                                 showSettings = true
                             }
                             divider
-                            item(icon: "server.rack", title: "服务器", detail: Prefs.baseHost
-                                .replacingOccurrences(of: "https://", with: "")
-                                .replacingOccurrences(of: "http://", with: "")) {
+                            item(icon: "server.rack", title: "服务器", detail: Prefs.addressSummary) {
                                 showSettings = true
                             }
                             divider
-                            item(icon: "info.circle", title: "关于旧聊", detail: "1.0.23") {
+                            item(icon: "info.circle", title: "关于旧聊", detail: "1.0.28") {
                                 showSettings = true
                             }
                         }
@@ -113,6 +119,26 @@ struct MeView: View {
             Text(label)
                 .font(.system(size: 11))
                 .foregroundColor(Theme.sub(scheme))
+        }
+    }
+
+    private func checkin() {
+        guard !checkingIn else { return }
+        checkingIn = true
+        Task {
+            do {
+                let r = try await Api.checkin()
+                await MainActor.run {
+                    checkingIn = false
+                    coins = Prefs.coins
+                    store.show(r.text)
+                }
+            } catch {
+                await MainActor.run {
+                    checkingIn = false
+                    store.show(error.localizedDescription)
+                }
+            }
         }
     }
 

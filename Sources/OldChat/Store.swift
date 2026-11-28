@@ -31,6 +31,9 @@ final class Store: ObservableObject {
     func start() {
         Task {
             let cfg = await Bootstrap.load()
+            if Prefs.apiHost.isEmpty {
+                _ = await Server.resolve()
+            }
             await MainActor.run {
                 self.announcement = cfg.announcement
                 Rpc.shared.setBase(Prefs.baseURL)

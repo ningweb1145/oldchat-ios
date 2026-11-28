@@ -15,6 +15,9 @@ enum RpcError: LocalizedError {
             if !msg.isEmpty { return msg }
             return Self.readable(code)
         case .http(let code, let text):
+            if text.contains("404 page not found") || text.contains("404 Not Found") {
+                return "这个地址只是分发节点，已自动重新解析接口地址，请再试一次"
+            }
             return text.isEmpty ? "网络错误（HTTP \(code)）" : text
         case .flood(let sec):
             return "操作太频繁，请 \(sec) 秒后再试"
@@ -84,8 +87,7 @@ actor Rpc {
         if let task = inflight {
             return try await task.value
         }
-        let url = base
-        let task = Task<Noise.Session, Error> { try await Noise.handshake(base: url) }
+        let task = Task<Noise.Session, Error> { try await self.openSession() }
         inflight = task
         do {
             let fresh = try await task.value
@@ -96,6 +98,31 @@ actor Rpc {
             inflight = nil
             throw error
         }
+    }
+
+    /// 握手前先确认打的是接口节点。分发节点只认 /bootstrap.json，
+    /// 直接打 /v3 会回 Go 的 `404 page not found`，这里自动改解析一次。
+    private func openSession() async throws -> Noise.Session {
+        if let cached = URL(string: Prefs.apiHost), cached.host != nil {
+            base = cached          // 后续 post 用的是这个地址，必须先对齐
+            do {
+                return try await Noise.handshake(base: cached)
+            } catch {
+                guard Self.missingRoute(error) else { throw error }
+            }
+        }
+
+        guard let resolved = await Server.resolve(force: true) else {
+            throw RpcError.http(404, "解析不到可用的接口地址，检查网络或换服务器")
+        }
+        base = resolved
+        return try await Noise.handshake(base: resolved)
+    }
+
+    private static func missingRoute(_ error: Error) -> Bool {
+        if case HTTP.Failure.status(let code, _) = error { return code == 404 || code == 405 }
+        if case RpcError.http(let code, _) = error { return code == 404 || code == 405 }
+        return false
     }
 
     // MARK: - 调用

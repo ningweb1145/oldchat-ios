@@ -118,6 +118,24 @@ struct Message: Identifiable, Equatable {
 
     var voiceSeconds: Int { max(1, durationMS / 1000) }
 
+    var isRedPacket: Bool { type == 5 && !deleted }
+
+    /// 红包消息的 body 是 JSON：{ "text": 标题, "packet_id": "..." }
+    var redPacketBody: [String: Any] {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
+    }
+
+    var redPacketID: String {
+        (redPacketBody["packet_id"] as? String) ?? ""
+    }
+
+    var redPacketTitle: String {
+        let t = ((redPacketBody["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "恭喜发财，大吉大利" : t
+    }
+
     /// 语音消息的 body 是一段 JSON，取里面的转写文本
     var voiceText: String {
         guard let data = body.data(using: .utf8),

@@ -113,30 +113,44 @@ struct LoginView: View {
     }
 }
 
-/// 服务器地址：只在登录页和设置里出现，改完要重建加密会话
+/// 服务器地址：显示的是分发入口，真正跑接口的地址由它解析出来
 struct ServerView: View {
     @Environment(\.presentationMode) private var presentation
     @EnvironmentObject private var store: Store
-    @Environment(\.colorScheme) private var scheme
 
-    @State private var text = Prefs.baseHost
+    @State private var text = Prefs.entryHost
     @State private var manual = Prefs.manualBase
+    @State private var resolving = false
+    @State private var resolved = Prefs.apiHost
 
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("服务器地址")) {
+                Section(header: Text("服务器地址"),
+                        footer: Text("默认 \(Prefs.entryDefault)。这是分发节点，只提供 bootstrap.json；真正跑 /v3/rpc 的接口地址由它下发，客户端自动切换。")) {
                     TextField("http://…", text: $text)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                         .keyboardType(.URL)
                 }
-                Section(footer: Text("留空或关闭手动，会使用分发节点 bootstrap.json 下发的地址（当前默认 \(Prefs.fallbackBase.absoluteString)）。")) {
-                    Toggle("手动指定", isOn: $manual)
+
+                Section(header: Text("当前接口")) {
+                    HStack {
+                        Text(resolving ? "解析中…" : (resolved.isEmpty ? "未解析" : Prefs.short(resolved)))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        if resolving { ProgressView() }
+                    }
                 }
+
+                Section(footer: Text("锁定后不再跟随分发节点下发的地址，适合自建服务器。")) {
+                    Toggle("锁定接口地址", isOn: $manual)
+                }
+
                 Section {
                     Button("恢复默认") {
-                        text = Prefs.fallbackBase.absoluteString
+                        text = Prefs.entryDefault
                         manual = false
                     }
                 }
@@ -144,7 +158,7 @@ struct ServerView: View {
             .navigationBarTitle("服务器", displayMode: .inline)
             .navigationBarItems(
                 leading: Button("取消") { presentation.wrappedValue.dismiss() },
-                trailing: Button("保存") { save() }.disabled(text.isEmpty)
+                trailing: Button("保存") { save() }.disabled(text.isEmpty || resolving)
             )
         }
     }
@@ -154,12 +168,26 @@ struct ServerView: View {
         if !value.hasPrefix("http://"), !value.hasPrefix("https://") {
             value = "http://" + value
         }
-        Prefs.baseHost = value
+        Prefs.entryHost = value
         Prefs.manualBase = manual
-        Rpc.shared.setBase(Prefs.baseURL)
-        Live.shared.stop()
-        if Prefs.loggedIn { Live.shared.start() }
-        store.show("已切换服务器")
-        presentation.wrappedValue.dismiss()
+        if !manual { Prefs.apiHost = "" }
+
+        resolving = true
+        Task {
+            let url = await Server.resolve(force: true)
+            await MainActor.run {
+                resolving = false
+                resolved = url?.absoluteString ?? ""
+                Rpc.shared.setBase(Prefs.baseURL)
+                Live.shared.stop()
+                if Prefs.loggedIn { Live.shared.start() }
+                if url == nil {
+                    store.show("这个地址上没有可用的接口，检查一下再试")
+                } else {
+                    store.show("已切换到 \(Prefs.short(url!.absoluteString))")
+                }
+                presentation.wrappedValue.dismiss()
+            }
+        }
     }
 }

@@ -10,6 +10,8 @@ struct ChatView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var text = ""
     @State private var sending = false
+    @State private var showSendRed = false
+    @State private var packet: PacketRef?
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
@@ -42,6 +44,16 @@ struct ChatView: View {
         .onAppear {
             store.loadHistory(chatID: chatID)
             Task { await Api.markRead(chatID: chatID) }
+        }
+        .sheet(isPresented: $showSendRed) {
+            SendRedPacketSheet(chatID: chatID, isGroup: isGroup) {
+                store.loadHistory(chatID: chatID)
+            }
+        }
+        .sheet(item: $packet) { ref in
+            RedPacketSheet(packetID: ref.id) {
+                store.loadHistory(chatID: chatID)
+            }
         }
     }
 
@@ -115,6 +127,16 @@ struct ChatView: View {
     }
 
     private func bubble(_ message: Message) -> some View {
+        if message.isRedPacket && !message.redPacketID.isEmpty {
+            return AnyView(RedPacketCard(title: message.redPacketTitle,
+                                         mine: message.mine,
+                                         claimed: false)
+                .onTapGesture { packet = PacketRef(id: message.redPacketID) })
+        }
+        return AnyView(normalBubble(message))
+    }
+
+    private func normalBubble(_ message: Message) -> some View {
         Group {
             if message.deleted {
                 Text("消息已撤回")
@@ -180,6 +202,18 @@ struct ChatView: View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.line(scheme)).frame(height: 1)
             HStack(alignment: .bottom, spacing: 9) {
+                Button {
+                    showSendRed = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Theme.text(scheme))
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surface2(scheme))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(PressStyle())
+
                 TextField("发消息…", text: $text, onCommit: send)
                     .font(.system(size: 15))
                     .padding(.horizontal, 13)
@@ -219,4 +253,9 @@ struct ChatView: View {
         store.send(body, to: chatID)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sending = false }
     }
+}
+
+/// sheet(item:) 要 Identifiable
+struct PacketRef: Identifiable {
+    let id: String
 }

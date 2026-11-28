@@ -1,9 +1,14 @@
-# 旧聊 Next (OldChat Next) v1.0.23 协议与 API 文档
+# 旧聊 Next (OldChat Next) v1.0.28 协议与 API 文档
 
-> 逆向对象：`旧聊_1.0.23-dev.apk`（549,397 B，sha256 `6cd99472…1bbb45b`）
-> 包名 `oldchat.cn.mcl.debug`　显示名「旧聊」　versionName `1.0.23-dev` / code `10023`
-> minSdk 9 / targetSdk 26　dex 691 KB、无 native 库、无第三方网络库
+> 逆向对象：`旧聊_1.0.28-dev.apk`（665,794 B，sha256 `e459f15b…a29979a`）
+> 包名 `oldchat.cn.mcl.debug`　显示名「旧聊」　versionName `1.0.28-dev` / code `10028`
+> minSdk 9 / targetSdk 26　dex 754 KB、无 native 库、无第三方网络库
 > 文档基于反编译代码 + 对线上服务器的实测（握手、`sys.getServerKeys`、`auth.login` 均跑通）
+>
+> 相比 1.0.23 的增量：**新增红包（`redpacket.*`）与 UI 主题市场（`theme.*`）两套接口**，
+> 方法总数 52 → 66（1.0.23 里已存在但上一版文档漏收的 `titles.*`、`me.checkin`、
+> `me.scratch.*`、`users.get`、`chat.members.diff` 也一并补齐）。
+> **地址分两层**：`http://oc.mcl0.cn` 只是分发节点，跑接口的是它下发的 `base_url`，混用会 404。
 
 ---
 
@@ -19,6 +24,21 @@ POST /v3/crash/report   崩溃上报（明文 JSON）
 GET  /bootstrap.json    分发配置：主服务器地址、公告、更新、公钥（走独立分发节点）
 ```
 
+媒体不加密，走普通 HTTP（路径由服务端下发，客户端只认前缀）：
+
+```
+/v1/uploads/…            上传后的大文件
+/v2/files/…、/v2/resources/…   文件与资源
+/v3/media/download       带 token 的媒体下载
+/v3/media/proxy          跨域取图的代理
+```
+
+> ⚠️ **两个地址不是一回事**：`http://oc.mcl0.cn` 是分发节点，只提供 `/bootstrap.json`、
+> `/theme-spec`、`/update/…`，**没有 `/v3/*`**，直接打会得到 Go 的纯文本
+> `404 page not found`。真正跑 RPC 的是 bootstrap 里的 `base_url`
+> （当前是 `http://39.106.204.155`）。官方 APK 登录页默认填的是分发节点，
+> 客户端启动时先读 bootstrap 再切到 `base_url`。
+
 * 所有业务调用都是 `{"calls":[{"id":1,"m":"模块.方法","p":{…}}]}`，一次 HTTP 可以带多条（客户端初始同步一次带 6 条）。
 * 传输层是自实现的 **Noise_NK_25519_ChaChaPoly_SHA256**（prologue `ocnext-v3`），应用层不额外加密，但整条 JSON 都在 ChaCha20-Poly1305 里。
 * 鉴权只有一枚 **access_token**，放在 RPC 请求体的 `token` 字段，不走 Header。刷新用 `refresh_token`（`auth.*` 之外没有独立刷新接口，见 §7）。
@@ -30,13 +50,17 @@ GET  /bootstrap.json    分发配置：主服务器地址、公告、更新、�
 ```json
 {
   "schema_version": 1,
-  "updated_at": 1795867517824,
+  "updated_at": 1795874448645,
   "base_url": "http://39.106.204.155",
   "backup_urls": [],
   "server_keys": [{ "key_id": 1, "public_hex": "e31a2df4…770a241", "active": true }],
   "announcement": { "id": "welcome-v3", "title": "…", "body": "…", "force": false, "url": "" },
-  "update":     { "version_code": 10023, "version_name": "1.0.23", "apk_url": "…", "apk_size": 549397, "sha256": "…", "changelog": "…", "force": false },
-  "dev_update": { "version_code": 10027, "version_name": "1.0.27-dev", "apk_url": "https://oldchat.cn-nb2.rains3.com/apk/ocnext-1.0.27-dev.apk", "…": "…" }
+  "update":     { "version_code": 10028, "version_name": "1.0.28",
+                  "apk_url": "http://oc.mcl0.cn/update/ocnext-1.0.28-dev.apk",
+                  "apk_object_key": "apk/ocnext-1.0.28-dev.apk",
+                  "apk_size": 665794, "sha256": "e459f15b…", "changelog": "…", "force": false },
+  "dev_update": { "version_code": 10030, "version_name": "1.0.30-dev",
+                  "apk_url": "https://oldchat.cn-nb2.rains3.com/apk/ocnext-1.0.30-dev.apk", "…": "…" }
 }
 ```
 
@@ -236,7 +260,7 @@ RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_ME
 
 ---
 
-## 6. RPC 方法清单（52 个）
+## 6. RPC 方法清单（66 个）
 
 > `p` 为参数对象；「需登录」列表示必须带 `token`。
 > 方法名不是猜的：对线上服务端批量发了一遍，全部命中路由（返回 `UNAUTHORIZED` 而不是 `UNKNOWN_METHOD`），另加一个 `no.suchMethod` 做对照，确实返回 `UNKNOWN_METHOD`。
@@ -280,6 +304,7 @@ RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_ME
 | 方法 | 需登录 | 参数 | 返回（客户端解析） |
 |---|---|---|---|
 | `users.me` | 是 | `{}` | 同登录的用户对象 |
+| `users.get` | 是 | `ids:[uid]`（≤100） | `{users:[…]}`，批量取资料 |
 | `users.profile` | 是 | `user_id` 或 `q`（用户名/旧号） | `{user:{…}}` |
 | `users.find` | 是 | `q` | `{users:[…]}`，客户端取 `user` |
 | `users.updateProfile` | 是 | `nickname`, `avatar_url`, `bio` | 更新后的用户 |
@@ -405,6 +430,92 @@ RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_ME
 
 `pts` 是全局事件游标：每次 `upd` 或 `sync.getDifference` 后更新，下次带上增量拉取。
 
+### 6.9 红包（1.0.28 新增）
+
+| 方法 | 需登录 | 参数 | 返回 |
+|---|---|---|---|
+| `redpacket.send` | 是 | `chat_id`, `title`, `total_amount`, `total_count` | 一条 `type=5` 消息对象 + `coin_balance` |
+| `redpacket.detail` | 是 | `packet_id` | 详情（见下） |
+| `redpacket.claim` | 是 | `packet_id` | `{amount, balance}` |
+
+金额单位是**旧币**，整数，没有小数。私聊固定 `total_count = 1`；群聊 `total_count ≥ 1`，且 `total_amount ≥ total_count`（每人至少 1）。
+
+`redpacket.send` 成功返回的正文就是一条消息，客户端直接塞进会话：
+
+```json
+{"message":{"chat_id":10086,"seq":1001,"sender_id":10001,"type":5,
+            "body":"{\"text\":\"恭喜发财，大吉大利\",\"packet_id\":\"rp_9f2c…\"}",
+            "created_at":1795874000123},
+ "coin_balance": 880}
+```
+
+也就是说 **红包没有独立的通知**，它就是一条普通消息，`body` 是 JSON，只有 `text`（标题）和 `packet_id` 两个字段。列表页显示 `[红包]`，点开才拉详情。
+
+`redpacket.detail` 返回：
+
+```json
+{"title":"恭喜发财，大吉大利","creator_uid":"10001","creator_name":"爱丽丝",
+ "total_amount":100,"total_count":5,"remaining_amount":60,"remaining_count":3,
+ "status":"active","my_claim_amount":0,"can_claim":true,
+ "claims":[{"uid":"10002","display_name":"小明","avatar_url":"…","amount":20,"created_at":1795874100}]}
+```
+
+`status`：`active` / `done`。`done` 或 `remaining_count == 0` 视为领完。`can_claim` 由服务端算好，不要自己推。
+
+`redpacket.claim` 返回 `{"amount":25,"balance":905}` —— `amount` 是这次领到的，`balance` 是领完后的余额。重复领取返回业务错误，不是 `ok=false` 的空结果。
+
+### 6.10 UI 主题市场（1.0.28 新增）
+
+| 方法 | 需登录 | 参数 | 返回 |
+|---|---|---|---|
+| `theme.market` | 是 | `q`?, `sort`(`new`/`hot`/`mine`), `mine`(0/1), `limit`(50) | `{my_uid, items:[…]}` |
+| `theme.download` | 是 | `theme_id` | `{item:{zip_ref, …}}`，`zip_ref` 是可直接 GET 的包地址 |
+| `theme.publish` | 是 | `zip_media_id`, `name`, `description` | 发布结果 |
+| `theme.delete` | 是 | `theme_id` | 仅能删自己上传的 |
+
+市场条目：
+
+```json
+{"id":12,"name":"复古拟物 · 暗色","description":"…","style":"retro",
+ "owner_name":"爱丽丝","uploader_id":10001,"zip_ref":"http://…/theme_12.zip",
+ "zip_size":184320,"asset_count":7,"download_count":233,"preview":{…}}
+```
+
+`style` ∈ `retro` / `flat` / `dark` / `custom`。
+
+发布流程（客户端 `ChatStore` 里那套）：
+
+```text
+ThemeAssetManager.exportThemeZip()  →  cacheDir/theme_market_upload.zip（≤4 MB）
+media.check / uploadInit / uploadChunk / uploadComplete  →  media_id
+theme.publish {zip_media_id, name, description}
+```
+
+主题包本身是 ZIP，规范在线文档：`http://oc.mcl0.cn/theme-spec`。硬限制：条目 ≤64 个、单文件 ≤2 MB、整包 ≤8 MB；资源引用必须以 `assets/` 开头且不含 `..`。
+
+> `theme.json` 的字段很多（colors 30+ 键、layout、topbar、bottom_nav、dialog、pages、icons 18 个槽位），
+> 这里不重复抄，直接看那份在线规范，改动频率比接口高。
+
+### 6.11 金币 / 签到 / 称号 / 刮刮乐
+
+| 方法 | 需登录 | 参数 | 返回 |
+|---|---|---|---|
+| `me.checkin` | 是 | `{}` | `{already_checked, coin_reward, reputation_reward, coin_balance, reputation_score}` |
+| `me.scratch.status` | 是 | `{}` | 今日剩余次数等 |
+| `me.scratch.play` | 是 | `{}` | `{total_reward, coin_balance}` |
+| `titles.catalog` | 是 | `{}` | 可解锁称号列表 |
+| `titles.unlock` | 是 | `title_id` | 解锁结果 |
+| `titles.equip` | 是 | `title_id` | 佩戴结果，回写 `user_title` |
+| `titles.createCustom` | 是 | `text`, `color` | 自定义称号 |
+
+`me.checkin` 每天一次，重复调用不报错，只回 `already_checked = true`。
+
+### 6.12 群成员增量
+
+| 方法 | 需登录 | 参数 | 返回 |
+|---|---|---|---|
+| `chat.members.diff` | 是 | `chat_id`, `since_version` | 成员变更增量（新增/退出/改角色） |
+
 ---
 
 ## 7. 鉴权与令牌
@@ -502,7 +613,10 @@ print(ChaCha20Poly1305(s2c).decrypt(nonce(rc), out[26:], out[:26]))
 5. **批量上限**：客户端自己按 1 条（普通调用）和 6 条（首屏）发，未见服务端限制；`media.uploadChunk` 是每块一次 RPC，base64 膨胀 4/3。
 6. **限流**：429 的响应体是纯文本 `FLOOD_WAIT_n`，不是 JSON；解密流程里读不到它，只能在 HTTP 层判断。
 7. **WS 帧上限 4 MB**，文本帧会被丢弃，必须发二进制。
-8. **`auth.login` 的 `client_version`** 官方客户端硬编码为 `"1.0.0-ocnext"`，与 APK 版本号无关。
+8. **`auth.login` 的 `client_version`** 官方客户端硬编码为 `"1.0.0-ocnext"`，与 APK 版本号无关（1.0.28 仍然没改）。
+9. **分发节点 ≠ 接口节点**：`http://oc.mcl0.cn` 只回 `/bootstrap.json`、`/theme-spec`、`/update/*`，`/v3/keys`、`/v3/rpc`、`/v3/ws` 全是 `404 page not found`。把登录页里那个默认地址直接当接口用，就会看到这条 404。正确姿势：先 GET 它的 `bootstrap.json`，用 `base_url` 建会话；换过主机必须重建 Noise 会话。
+10. **红包金额是整数旧币**：没有小数、没有分。`total_amount` 与 `total_count` 都要自己校验，服务端对 `total_amount < total_count` 只回业务错误。
+11. **主题包有硬上限**：单文件 2 MB、整包 8 MB、条目 64 个，超了客户端本地就拒绝，不会发请求。
 
 ---
 
