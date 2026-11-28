@@ -118,6 +118,28 @@ final class MediaResolver {
         return comps?.url?.absoluteString ?? ""
     }
 
+    /// 批量换地址：列表一次进 10 个头像时，逐个 resolve 会打 10 次 RPC，
+    /// 这里按 scope 合并成一次 media.getUrls。
+    func prefetch(_ refs: [String]) async {
+        var groups: [Int: [(ref: String, parsed: MediaRef.Parsed)]] = [:]
+        var seen = Set<String>()
+        for raw in refs {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard MediaRef.isRef(text), cached(text) == nil, !seen.contains(text) else { continue }
+            guard let parsed = MediaRef.parse(text) else { continue }
+            seen.insert(text)
+            groups[parsed.scope, default: []].append((text, parsed))
+        }
+        for (scope, items) in groups {
+            let query = items.map { (mediaID: $0.parsed.mediaID, kind: $0.parsed.kind) }
+            guard let links = try? await Api.mediaLinks(chatID: scope, items: query) else { continue }
+            for (idx, item) in items.enumerated() where idx < links.count {
+                let url = links[idx].url.isEmpty ? links[idx].fallback : links[idx].url
+                if !url.isEmpty { store(item.ref, url) }
+            }
+        }
+    }
+
     func clear() {
         lock.lock(); cache.removeAll(); lock.unlock()
     }

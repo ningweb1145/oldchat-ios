@@ -72,7 +72,7 @@ struct Dialog: Identifiable, Equatable {
                       mentions: raw.i("mentions"),
                       pinned: raw.b("pinned"),
                       topSeq: raw.firstInt("top_seq", "max_seq"),
-                      peerID: raw.firstInt("peer_user_id", "peer_id"),
+                      peerID: raw.firstInt("peer_user_id", "peer_uid", "peer_id"),
                       memberCount: raw.firstInt("member_count", "members"))
     }
 

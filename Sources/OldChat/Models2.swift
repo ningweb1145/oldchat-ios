@@ -93,7 +93,9 @@ struct ChatInfo: Equatable {
         info.isOfficial = ext.b("is_official")
         info.ownerID = ext.firstInt("owner_id", "creator_id") == 0 ? body.firstInt("owner_id", "creator_id") : ext.firstInt("owner_id", "creator_id")
         info.memberCount = body.firstInt("member_count", "members")
-        info.peerID = body.firstInt("peer_user_id", "peer_id")
+        info.peerID = body.firstInt("peer_user_id", "peer_uid", "peer_id") == 0
+            ? ext.firstInt("peer_user_id", "peer_uid", "peer_id")
+            : body.firstInt("peer_user_id", "peer_uid", "peer_id")
         info.role = raw.firstInt("my_role", "role")
         info.myGroupNick = myExt.firstString("group_nick").isEmpty ? my.firstString("group_nick") : myExt.firstString("group_nick")
 

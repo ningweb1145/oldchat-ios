@@ -170,6 +170,7 @@ final class Store: ObservableObject {
                 self.friends = friends
             }
             await loadRequests()
+            await prefetchAvatars()
         } catch {
             await MainActor.run { self.lastError = error.localizedDescription }
         }
@@ -193,6 +194,14 @@ final class Store: ObservableObject {
                 self.me = merged
             }
         }
+    }
+
+    /// 把会话/好友/自己的头像引用一次性换成签名地址
+    private func prefetchAvatars() async {
+        var refs = dialogs.map { $0.avatar }
+        refs += friends.map { $0.avatar }
+        if !me.avatar.isEmpty { refs.append(me.avatar) }
+        await MediaResolver.shared.prefetch(refs)
     }
 
     func loadDialogs() async {
@@ -310,6 +319,7 @@ final class Store: ObservableObject {
                     needsDialogs = true
                 case 8:
                     await loadRequests()
+            await prefetchAvatars()
                 default:
                     needsDialogs = true
                 }
@@ -399,6 +409,8 @@ final class Store: ObservableObject {
         Task {
             do {
                 let list = try await Api.history(chatID: chatID, before: before, limit: limit)
+                let avatars = list.map { $0.senderAvatar }
+                await MediaResolver.shared.prefetch(avatars)
                 await MainActor.run {
                     if before == 0 {
                         self.messages[chatID] = list

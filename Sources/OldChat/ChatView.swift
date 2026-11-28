@@ -386,7 +386,7 @@ struct ChatView: View {
                 .background(m.surfaceHigh)
                 .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
 
-            if keyboardUp && !canSend {
+            if keyboardUp {
                 Button {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
                                                     to: nil, from: nil, for: nil)
