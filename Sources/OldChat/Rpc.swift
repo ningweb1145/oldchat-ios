@@ -62,8 +62,13 @@ actor Rpc {
         base = Prefs.baseURL
     }
 
-    /// 换服务器：旧会话必须丢掉，否则 session id 对不上
-    func setBase(_ url: URL) {
+    /// 换服务器：旧会话必须丢掉，否则 session id 对不上。
+    /// 做成 nonisolated，界面可以直接在同步上下文里调用。
+    nonisolated func setBase(_ url: URL) {
+        Task { await self.applyBase(url) }
+    }
+
+    private func applyBase(_ url: URL) {
         base = url
         session = nil
         inflight?.cancel()

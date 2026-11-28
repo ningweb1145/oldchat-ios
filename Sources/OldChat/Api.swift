@@ -13,11 +13,14 @@ enum Api {
 
     @discardableResult
     static func login(username: String, password: String) async throws -> UserProfile {
+        let device = await MainActor.run { () -> (String, String) in
+            (UIDevice.current.model, "iOS \(UIDevice.current.systemVersion)")
+        }
         let params: [String: Any] = [
             "username": username,
             "password": password,
-            "model": UIDevice.current.model,
-            "os_version": "iOS \(UIDevice.current.systemVersion)",
+            "model": device.0,
+            "os_version": device.1,
             "client_version": "1.0.0-ocnext",
         ]
         let r = try await Rpc.shared.call("auth.login", params)

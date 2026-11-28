@@ -133,7 +133,7 @@ enum Noise {
                 return Keys(keyID: (first["key_id"] as? NSNumber)?.intValue ?? 1, serverPub: pub)
             }
         }
-        if let cached = Bootstrap.cachedKeys() { return cached }
+        if let cached = Prefs.cachedKeys() { return cached }
         throw Failure.keys("服务端没有返回可用的 key")
     }
 
@@ -196,9 +196,9 @@ enum Noise {
         let expires = (obj["expires_at"] as? NSNumber)?.doubleValue ?? 0
         let rekey = (obj["rekey_at"] as? NSNumber)?.doubleValue ?? expires
 
-        let keys = hkdf2(salt: ck, ikm: Data())
-        let c2s = keys.0
-        let s2c = keys.1
+        let pair = hkdf2(salt: ck, ikm: Data())
+        let c2s = pair.0
+        let s2c = pair.1
 
         return Session(keyID: keys.keyID,
                        sid: sid,
