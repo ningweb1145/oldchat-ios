@@ -8,6 +8,9 @@ struct UserProfile {
     var avatar: String = ""
     var signature: String = ""
     var email: String = ""
+    var title: String = ""
+    var reputation: Int = 0
+    var coins: Int = 0
 
     var display: String { nickname.isEmpty ? (username.isEmpty ? "用户\(uid)" : username) : nickname }
 
@@ -26,6 +29,9 @@ struct UserProfile {
         u.avatar = raw.firstString("avatar_url", "avatar")
         u.signature = raw.firstString("signature", "bio")
         u.email = raw.firstString("email", "bound_email")
+        u.title = raw.firstString("user_title", "title")
+        u.reputation = raw.firstInt("reputation_score", "reputation")
+        u.coins = raw.firstInt("coin_balance", "coins")
         return u
     }
 }
@@ -147,6 +153,35 @@ struct Message: Identifiable, Equatable {
         return (obj["voice_text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 正文其实是 JSON：`{"text":"…","quote":{"from_name":"…","text":"…"}}`。
+    /// 之前直接当纯文本显示，聊天里就会出现一整段花括号。
+    var rich: [String: Any] {
+        guard body.hasPrefix("{"), let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
+    }
+
+    var quoted: QuoteInfo? {
+        for key in ["quote", "reply", "thumb", "reference"] {
+            guard let raw = rich[key] as? [String: Any] else { continue }
+            let name = raw.firstString("from_name", "name", "nickname")
+            let text = raw.firstString("text", "content", "body")
+            if name.isEmpty && text.isEmpty { continue }
+            return QuoteInfo(name: name,
+                             text: text,
+                             uid: raw.firstInt("from_uid", "uid", "user_id"))
+        }
+        return nil
+    }
+
+    /// 去掉信封后的可读正文
+    var displayText: String {
+        let obj = rich
+        if let t = obj["text"] as? String, !t.isEmpty { return t }
+        if let t = obj["content"] as? String, !t.isEmpty { return t }
+        return body
+    }
+
     var previewText: String {
         if deleted { return "[消息已撤回]" }
         switch type {
@@ -154,8 +189,10 @@ struct Message: Identifiable, Equatable {
         case 3: return voiceText.isEmpty ? "[语音]" : "[语音] \(voiceText)"
         case 4: return "[文件] \(body)"
         case 5: return "[红包]"
-        case 6: return body
-        default: return body
+        case 6: return displayText
+        default:
+            if let q = quoted { return "引用 \(q.name)：\(q.text)" }
+            return displayText
         }
     }
 
@@ -183,6 +220,12 @@ struct Message: Identifiable, Equatable {
                        createdAt: Date(timeIntervalSince1970: created > 0 ? (created > 1_000_000_000_000 ? created / 1000 : created) : Date().timeIntervalSince1970),
                        durationMS: extra.firstInt("duration_ms"))
     }
+}
+
+struct QuoteInfo: Equatable {
+    var name: String
+    var text: String
+    var uid: Int
 }
 
 enum Palette {

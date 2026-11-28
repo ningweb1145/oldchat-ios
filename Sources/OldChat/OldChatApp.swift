@@ -16,7 +16,6 @@ struct OldChatApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .accentColor(Theme.accent)
         }
     }
 }

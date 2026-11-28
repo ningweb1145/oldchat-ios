@@ -118,11 +118,38 @@ enum Prefs {
         set { d.set(newValue, forKey: "oc.coins") }
     }
 
+    /// 称号：登录响应里的 user_title，佩戴后服务端会回写
+    static var userTitle: String {
+        get { d.string(forKey: "oc.title") ?? "" }
+        set { d.set(newValue, forKey: "oc.title") }
+    }
+
+    /// 信誉分
+    static var reputation: Int {
+        get { d.integer(forKey: "oc.reputation") }
+        set { d.set(newValue, forKey: "oc.reputation") }
+    }
+
+    // MARK: - 外观
+
+    /// 主题种子色（十六进制），默认蓝
+    static var themeSeed: String {
+        get { d.string(forKey: "oc.theme.seed") ?? M3.defaultSeed }
+        set { d.set(newValue, forKey: "oc.theme.seed") }
+    }
+
+    /// 0 跟随系统 / 1 浅色 / 2 深色
+    static var themeMode: Int {
+        get { d.integer(forKey: "oc.theme.mode") }
+        set { d.set(newValue, forKey: "oc.theme.mode") }
+    }
+
     static var loggedIn: Bool { !token.isEmpty && uid > 0 }
 
     static func clearAccount() {
         ["oc.token", "oc.refresh", "oc.uid", "oc.username", "oc.nickname",
-         "oc.avatar", "oc.signature", "oc.email", "oc.pts", "oc.coins"].forEach { d.removeObject(forKey: $0) }
+         "oc.avatar", "oc.signature", "oc.email", "oc.pts", "oc.coins",
+         "oc.title", "oc.reputation"].forEach { d.removeObject(forKey: $0) }
     }
 
     // MARK: - 公钥缓存（bootstrap 拿不到 keys 时的兜底）

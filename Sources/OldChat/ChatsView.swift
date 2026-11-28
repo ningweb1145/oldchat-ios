@@ -2,119 +2,215 @@ import SwiftUI
 
 struct ChatsView: View {
     @EnvironmentObject private var store: Store
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.m3) private var m
 
     @State private var query = ""
-    @State private var showSettings = false
+    @State private var showGroup = false
+    @State private var showJoin = false
+    @State private var showSearchUser = false
 
-    private var filtered: [Dialog] {
-        let list = store.dialogs.sorted {
+    private var list: [Dialog] {
+        let sorted = store.dialogs.sorted {
             if $0.pinned != $1.pinned { return $0.pinned && !$1.pinned }
             return $0.activity > $1.activity
         }
-        guard !query.isEmpty else { return list }
-        return list.filter { $0.title.lowercased().contains(query.lowercased()) }
+        guard !query.isEmpty else { return sorted }
+        return sorted.filter { $0.title.lowercased().contains(query.lowercased()) }
     }
 
     var body: some View {
         NavigationView {
-            ZStack {
-                Theme.bg(scheme).ignoresSafeArea()
+            ZStack(alignment: .bottomTrailing) {
+                m.surface.ignoresSafeArea()
 
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        if filtered.isEmpty {
+                VStack(spacing: 0) {
+                    header
+                    if list.isEmpty {
+                        ScrollView {
                             EmptyHint(icon: "bubble.left.and.bubble.right",
-                                      text: store.dialogs.isEmpty ? "还没有会话\n去通讯录找人聊两句" : "没有匹配的会话")
-                        } else {
-                            ForEach(filtered) { dialog in
-                                NavigationLink(destination: ChatView(chatID: dialog.chatID, title: dialog.title, isGroup: dialog.isGroup)) {
-                                    row(dialog)
+                                      text: store.dialogs.isEmpty ? "还没有会话\n去通讯录找个人聊两句" : "没有匹配的会话",
+                                      actionTitle: store.dialogs.isEmpty ? "去通讯录" : nil,
+                                      action: nil)
+                            .padding(.horizontal, 16)
+                        }
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 8) {
+                                ForEach(list) { dialog in
+                                    NavigationLink(destination: ChatView(chatID: dialog.chatID,
+                                                                        title: dialog.title,
+                                                                        isGroup: dialog.isGroup)) {
+                                        row(dialog)
+                                    }
+                                    .buttonStyle(PressStyle())
                                 }
-                                .buttonStyle(PressStyle())
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 110)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 6)
-                    .padding(.bottom, 24)
                 }
-                .refreshableCompat { await store.loadDialogs() }
+
+                M3FAB(icon: "square.and.pencil") { showGroup = true }
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 92)
             }
-            .navigationBarTitle("消息", displayMode: .large)
-            .navigationBarItems(trailing: HStack(spacing: 16) {
-                Button {
-                    Task { await store.refreshAll() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-            })
-            .sheet(isPresented: $showSettings) {
-                SettingsView().environmentObject(store)
-            }
+            .navigationBarHidden(true)
+            .sheet(isPresented: $showGroup) { NewGroupView().environmentObject(store) }
+            .sheet(isPresented: $showJoin) { JoinGroupView().environmentObject(store) }
+            .sheet(isPresented: $showSearchUser) { UserSearchView().environmentObject(store) }
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
-    private func row(_ dialog: Dialog) -> some View {
-        HStack(spacing: 12) {
-            Avatar(title: dialog.initials, tint: dialog.tint, size: 48)
+    private var header: some View {
+        VStack(spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("消息")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundColor(m.onSurface)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(Live.shared.connected ? m.success : m.outline)
+                            .frame(width: 6, height: 6)
+                        Text(Live.shared.connected ? "实时通道已连接 · 3 秒轮询兜底" : "3 秒轮询同步中")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(m.onSurfaceVariant)
+                    }
+                }
+                Spacer()
+                Menu {
+                    Button { showGroup = true } label: { Label("发起群聊", systemImage: "person.3") }
+                    Button { showJoin = true } label: { Label("加入群聊", systemImage: "arrow.down.right.circle") }
+                    Button { showSearchUser = true } label: { Label("加好友", systemImage: "person.badge.plus") }
+                    Button {
+                        Task { await store.refreshAll() }
+                    } label: { Label("刷新", systemImage: "arrow.clockwise") }
+                } label: {
+                    ZStack {
+                        Circle().fill(m.primaryContainer).frame(width: 44, height: 44)
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundColor(m.onPrimaryContainer)
+                    }
+                }
+            }
 
-            VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14))
+                    .foregroundColor(m.onSurfaceVariant)
+                TextField("搜索会话", text: $query)
+                    .font(.system(size: 14.5))
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(m.onSurfaceVariant)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .background(m.surfaceHigh)
+            .clipShape(Capsule())
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    private func row(_ dialog: Dialog) -> some View {
+        HStack(spacing: 13) {
+            Avatar(title: dialog.initials, tint: dialog.tint, size: 50, url: dialog.avatar)
+
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(dialog.title)
-                        .font(.system(size: 15.5, weight: .medium))
-                        .foregroundColor(Theme.text(scheme))
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundColor(m.onSurface)
                         .lineLimit(1)
                     if dialog.pinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 9))
-                            .foregroundColor(Theme.sub(scheme))
-                    }
-                    if dialog.isGroup && dialog.memberCount > 0 {
-                        Text("\(dialog.memberCount)")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(Theme.sub(scheme))
+                            .foregroundColor(m.onSurfaceVariant)
                     }
                     Spacer(minLength: 4)
                     Text(Fmt.short(dialog.activity))
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.sub(scheme))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(m.onSurfaceVariant)
                 }
                 HStack(spacing: 6) {
                     Text(dialog.preview.isEmpty ? "暂无消息" : dialog.preview)
                         .font(.system(size: 13))
-                        .foregroundColor(Theme.sub(scheme))
+                        .foregroundColor(m.onSurfaceVariant)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if dialog.mentions > 0 {
-                        Text("[\(dialog.mentions)条@我]")
-                            .font(.system(size: 11))
-                            .foregroundColor(.orange)
+                        Text("@\(dialog.mentions)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(m.onTertiaryContainer)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(m.tertiaryContainer)
+                            .clipShape(Capsule())
                     }
-                    Badge(count: dialog.unread)
+                    if dialog.unread > 0 { Badge(count: dialog.unread) }
                 }
             }
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
-        .cardStyle(scheme)
+        .m3Card(m, radius: M3Shape.large)
     }
 }
 
-/// iOS 14 没有 .refreshable，用 UIScrollView 的 refreshControl 兜一层
-extension View {
-    @ViewBuilder
-    func refreshableCompat(action: @escaping () async -> Void) -> some View {
-        if #available(iOS 15.0, *) {
-            self.refreshable { await action() }
-        } else {
-            self
+// MARK: - 加入群聊
+
+struct JoinGroupView: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.presentationMode) private var presentation
+    @Environment(\.m3) private var m
+
+    @State private var text = ""
+    @State private var busy = false
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 14) {
+                Text("输入群号（chat_id）。群成员也能在群资料里看到群号。")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(m.onSurfaceVariant)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                M3Field(label: "群号", text: $text, placeholder: "例如 10086", keyboard: .numberPad, icon: "number")
+                M3Button(title: busy ? "加入中…" : "加入群聊", icon: "arrow.right", fullWidth: true, enabled: !busy && Int(text) != nil) {
+                    join()
+                }
+                Spacer()
+            }
+            .padding(20)
+            .background(m.surface.ignoresSafeArea())
+            .navigationBarTitle("加入群聊", displayMode: .inline)
+            .navigationBarItems(leading: Button("关闭") { presentation.wrappedValue.dismiss() })
+        }
+    }
+
+    private func join() {
+        guard let id = Int(text.trimmingCharacters(in: .whitespaces)) else { return }
+        busy = true
+        Task {
+            do {
+                try await Api.joinGroup(chatID: id)
+                await MainActor.run {
+                    busy = false
+                    store.show("已加入")
+                    presentation.wrappedValue.dismiss()
+                    Task { await store.loadDialogs() }
+                }
+            } catch {
+                await MainActor.run { busy = false; store.show(error.localizedDescription) }
+            }
         }
     }
 }

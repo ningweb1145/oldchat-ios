@@ -81,6 +81,10 @@ enum Api {
         Prefs.avatar = profile.avatar
         Prefs.signature = profile.signature
         Prefs.email = profile.email
+        Prefs.userTitle = r.firstString("user_title")
+        if Prefs.userTitle.isEmpty { Prefs.userTitle = body.firstString("user_title", "title") }
+        let rep = r.firstInt("reputation_score", "reputation")
+        if rep > 0 { Prefs.reputation = rep }
         let pts = r.firstInt("pts", "points")
         if pts > 0 { Prefs.pts = pts }
         let coins = r.firstInt("coins", "coin_balance")
@@ -103,6 +107,13 @@ enum Api {
         // 登录响应里 uid 可能是字符串没解析出来，这里补一次，否则「已登录」判断会一直是 false
         if profile.uid > 0, profile.uid != Prefs.uid { Prefs.uid = profile.uid }
         if !profile.username.isEmpty { Prefs.username = profile.username }
+        if !profile.nickname.isEmpty { Prefs.nickname = profile.nickname }
+        if !profile.avatar.isEmpty { Prefs.avatar = profile.avatar }
+        if !profile.signature.isEmpty { Prefs.signature = profile.signature }
+        if !profile.email.isEmpty { Prefs.email = profile.email }
+        if !profile.title.isEmpty { Prefs.userTitle = profile.title }
+        if profile.reputation > 0 { Prefs.reputation = profile.reputation }
+        if profile.coins > 0 { Prefs.coins = profile.coins }
         return profile
     }
 

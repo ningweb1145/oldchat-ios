@@ -1,12 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// 接口自检：把「打开就报错」拆成五步分别跑，哪一步断了一眼能看出来。
-/// 顺带把最近几次请求的明文摘要列出来——服务端说「格式异常」时，
-/// 真正的原因往往是它回了别的结构，而不是网络不通。
+/// 接口自检：把「一打开就报错」拆成六步，哪一步断了一眼能看出来。
 struct DiagnoseView: View {
     @Environment(\.presentationMode) private var presentation
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.m3) private var m
     @ObservedObject private var store = Store.shared
 
     @State private var steps: [Step] = []
@@ -22,208 +20,188 @@ struct DiagnoseView: View {
 
     var body: some View {
         NavigationView {
-            List {
-                Section(header: Text("当前配置")) {
-                    row("入口", Prefs.entryHost)
-                    row("接口", Prefs.apiHost.isEmpty ? "未解析" : Prefs.apiHost)
-                    row("UID", Prefs.uid > 0 ? "\(Prefs.uid)" : "未登录")
-                    row("令牌", Prefs.token.isEmpty ? "无" : String(Prefs.token.prefix(10)) + "…")
-                }
-
-                Section {
-                    Button {
-                        run()
-                    } label: {
-                        HStack {
-                            Text(running ? "正在检查…" : "开始自检")
-                            Spacer()
-                            if running { ProgressView() }
-                        }
+            ScrollView {
+                VStack(spacing: 14) {
+                    VStack(spacing: 0) {
+                        row("入口", Prefs.entryHost)
+                        divider
+                        row("接口", Prefs.apiHost.isEmpty ? "未解析" : Prefs.apiHost)
+                        divider
+                        row("UID", Prefs.uid > 0 ? "\(Prefs.uid)" : "未登录")
+                        divider
+                        row("令牌", Prefs.token.isEmpty ? "无" : String(Prefs.token.prefix(10)) + "…")
+                        divider
+                        row("轮询", store.activeChatID == nil ? "全局 3 秒" : "会话 \(store.activeChatID!) · 3 秒")
                     }
-                    .disabled(running)
-                }
+                    .m3Card(m)
 
-                if !steps.isEmpty {
-                    Section(header: Text("自检结果")) {
-                        ForEach(steps) { s in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: s.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(s.ok ? .green : .orange)
-                                    Text(s.title).font(.system(size: 13.5, weight: .medium))
+                    M3Button(title: running ? "检查中…" : "开始六步自检",
+                             icon: "play.fill", fullWidth: true, enabled: !running) { run() }
+
+                    if !steps.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
+                                if idx > 0 { divider }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: step.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(step.ok ? m.success : Color.orange)
+                                        Text(step.title)
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundColor(m.onSurface)
+                                    }
+                                    Text(step.detail)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(m.onSurfaceVariant)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                                Text(s.detail)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundColor(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
                             }
-                            .padding(.vertical, 2)
+                        }
+                        .m3Card(m)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("最近请求")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(m.onSurfaceVariant)
+                        let log = WireLog.shared.snapshot
+                        if log.isEmpty {
+                            Text("还没有记录").font(.system(size: 11.5)).foregroundColor(m.onSurfaceVariant)
+                        } else {
+                            ForEach(Array(log.suffix(12).enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundColor(m.onSurfaceVariant)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                     }
-                }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .m3Card(m)
 
-                Section(header: Text("最近请求")) {
-                    let log = WireLog.shared.snapshot
-                    if log.isEmpty {
-                        Text("还没有记录").font(.system(size: 12.5)).foregroundColor(.secondary)
-                    } else {
-                        ForEach(Array(log.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                }
-
-                Section {
-                    Button(copied ? "已复制" : "复制全部诊断信息") {
+                    M3Button(title: copied ? "已复制" : "复制全部诊断信息",
+                             icon: "doc.on.doc", kind: .tonal, fullWidth: true) {
                         UIPasteboard.general.string = report()
                         copied = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copied = false }
                     }
-                    Button("清空日志") { WireLog.shared.clear(); steps = [] }
-                        .foregroundColor(.red)
                 }
+                .padding(16)
+                .padding(.bottom, 20)
             }
-            .listStyle(GroupedListStyle())
+            .background(m.surface.ignoresSafeArea())
             .navigationBarTitle("接口自检", displayMode: .inline)
-            .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
+            .navigationBarItems(trailing: Button("关闭") { presentation.wrappedValue.dismiss() })
         }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(m.outlineVariant.opacity(0.55)).frame(height: 1).padding(.leading, 14)
     }
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title)
+            Text(title).font(.system(size: 13)).foregroundColor(m.onSurfaceVariant)
             Spacer()
             Text(value)
                 .font(.system(size: 12, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(m.onSurface)
                 .lineLimit(1)
-                .truncationMode(.middle)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
-
-    private func add(_ title: String, _ detail: String, _ ok: Bool) {
-        DispatchQueue.main.async {
-            steps.append(Step(title: title, detail: detail, ok: ok))
-        }
-    }
-
-    // MARK: - 五步
 
     private func run() {
         guard !running else { return }
         running = true
         steps = []
-        WireLog.shared.clear()
-
         Task {
-            let entry = Prefs.entryURL
-            var base = URL(string: Prefs.apiHost).flatMap { $0.host == nil ? nil : $0 }
+            var list: [Step] = []
 
-            // ① 分发节点（不代表接口能用，但能说明 DNS / 网络是否通）
+            // 1. 分发节点
+            let cfg = await Bootstrap.load(timeout: 6)
+            list.append(Step(title: "1 · 分发节点 bootstrap.json",
+                             detail: cfg.base == nil ? "没拿到 base_url，检查入口地址" : "base_url = \(cfg.base!.absoluteString)",
+                             ok: cfg.base != nil))
+            await publish(list)
+
+            // 2. 公钥
             do {
-                let t0 = Date()
-                let data = try await HTTP.get(entry.appendingPathComponent("bootstrap.json"), timeout: 8)
-                let ms = Int(Date().timeIntervalSince(t0) * 1000)
-                let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-                let raw = obj.firstString("base_url")
-                let size = data.count
-                if let u = URL(string: raw), u.host != nil {
-                    base = u
-                    Prefs.apiHost = raw
-                    add("① 分发节点", "\(entry.host ?? "?") · \(ms)ms · \(size)B · base_url=\(raw)", true)
-                } else {
-                    add("① 分发节点", "\(entry.host ?? "?") · \(ms)ms · \(size)B · 没给 base_url，这个地址可能本身就是接口",
-                        true)
-                }
+                let keys = try await Api.serverKeys()
+                let active = keys.first
+                list.append(Step(title: "2 · 服务端公钥 /v3/keys",
+                                 detail: active == nil ? "没有返回可用公钥" : "key_id=\(active!.id) 共 \(keys.count) 把",
+                                 ok: active != nil))
             } catch {
-                add("① 分发节点", "\(entry.absoluteString) → \(error.localizedDescription)", false)
+                list.append(Step(title: "2 · 服务端公钥 /v3/keys", detail: error.localizedDescription, ok: false))
             }
+            await publish(list)
 
-            guard let target = base else {
-                add("② 接口地址", "没有可用的接口地址，先在「服务器」里填对", false)
-                finish()
-                return
-            }
-            add("② 接口地址", target.absoluteString, true)
-
-            // ③ 公钥
+            // 3. Noise 握手 + 无鉴权接口
             do {
-                let t0 = Date()
-                let keys = try await Noise.fetchKeys(base: target)
-                let ms = Int(Date().timeIntervalSince(t0) * 1000)
-                add("③ 服务器公钥", "key_id=\(keys.keyID) · \(keys.serverPub.prefix(4).hexString)… · \(ms)ms", true)
+                let _ = try await Rpc.shared.call("sys.getServerKeys", [:])
+                list.append(Step(title: "3 · Noise 握手 /v3/rpc", detail: "握手成功，加密通道可用", ok: true))
             } catch {
-                add("③ 服务器公钥", error.localizedDescription, false)
+                list.append(Step(title: "3 · Noise 握手 /v3/rpc", detail: error.localizedDescription, ok: false))
             }
+            await publish(list)
 
-            // ④ 握手 + 一条免登录接口，能跑通说明帧结构与密钥都对
+            // 4. 带令牌
             do {
-                let t0 = Date()
-                let r = try await Rpc.shared.call("sys.getServerKeys")
-                let ms = Int(Date().timeIntervalSince(t0) * 1000)
-                add("④ Noise 握手", "\(ms)ms · \(summarize(r))", true)
+                let me = try await Api.me()
+                list.append(Step(title: "4 · 用户资料 users.me",
+                                 detail: "uid=\(me.uid) username=\(me.username)", ok: me.uid > 0))
             } catch {
-                add("④ Noise 握手", error.localizedDescription, false)
+                list.append(Step(title: "4 · 用户资料 users.me", detail: error.localizedDescription, ok: false))
             }
+            await publish(list)
 
-            // ⑤ 带令牌的接口：登录态是否真能用
-            if Prefs.loggedIn {
-                do {
-                    let r = try await Rpc.shared.call("users.me", [:], token: Prefs.token)
-                    add("⑤ users.me", summarize(r), true)
-                } catch {
-                    add("⑤ users.me", error.localizedDescription, false)
-                }
-                do {
-                    let empty: [String: Any] = [:]
-                    let list = try await Rpc.shared.batch([("dialogs.get", ["since_ms": 0, "limit": 20]),
-                                                           ("friends.list", empty)],
-                                                          token: Prefs.token)
-                    let okCount = list.filter { ($0["ok"] as? Bool) == true }.count
-                    add("⑥ 批量接口", "2 条中 \(okCount) 条成功", okCount == 2)
-                } catch {
-                    add("⑥ 批量接口", error.localizedDescription, false)
-                }
-            } else {
-                add("⑤ 登录态", "未登录，跳过带令牌的检查", true)
+            // 5. 会话列表
+            do {
+                let dialogs = try await Api.dialogs()
+                list.append(Step(title: "5 · 会话列表 dialogs.get",
+                                 detail: "\(dialogs.count) 个会话", ok: true))
+            } catch {
+                list.append(Step(title: "5 · 会话列表 dialogs.get", detail: error.localizedDescription, ok: false))
             }
+            await publish(list)
 
-            finish()
+            // 6. 增量
+            do {
+                let d = try await Api.syncDifference(pts: Prefs.pts)
+                let detail = d.tooLong
+                    ? "增量过长，需要全量重拉（server_pts=\(d.serverPTS)）"
+                    : "pts \(Prefs.pts) → \(d.pts)，\(d.events.count) 个事件"
+                list.append(Step(title: "6 · 增量同步 sync.getDifference", detail: detail, ok: !d.tooLong))
+            } catch {
+                list.append(Step(title: "6 · 增量同步 sync.getDifference", detail: error.localizedDescription, ok: false))
+            }
+            await publish(list)
+            await MainActor.run { running = false }
         }
     }
 
-    private func finish() {
-        DispatchQueue.main.async { running = false }
-    }
-
-    private func summarize(_ r: [String: Any]) -> String {
-        if r.isEmpty { return "ok（空结果）" }
-        let keys = r.keys.sorted().prefix(8).joined(separator: ",")
-        let body = (try? JSONSerialization.data(withJSONObject: r))
-            .map { previewText($0, limit: 160) } ?? ""
-        return "ok · [\(keys)] · \(body)"
+    private func publish(_ list: [Step]) async {
+        await MainActor.run { steps = list }
     }
 
     private func report() -> String {
-        var out: [String] = []
-        out.append("旧聊 iOS 诊断")
-        out.append("版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))")
-        out.append("系统 iOS \(UIDevice.current.systemVersion)")
-        out.append("入口 \(Prefs.entryHost)")
-        out.append("接口 \(Prefs.apiHost.isEmpty ? "未解析" : Prefs.apiHost)")
-        out.append("UID \(Prefs.uid) · 令牌 \(Prefs.token.isEmpty ? "无" : "有")")
-        if !steps.isEmpty {
-            out.append("—— 自检 ——")
-            for s in steps { out.append("\(s.ok ? "[OK]" : "[!!]") \(s.title): \(s.detail)") }
+        var lines: [String] = []
+        lines.append("旧聊 iOS 诊断 · \(Date())")
+        lines.append("入口 \(Prefs.entryHost)")
+        lines.append("接口 \(Prefs.apiHost)")
+        lines.append("UID \(Prefs.uid) · PTS \(Prefs.pts)")
+        lines.append("令牌 \(Prefs.token.isEmpty ? "无" : String(Prefs.token.prefix(12)) + "…")")
+        lines.append("--- 自检 ---")
+        for s in steps {
+            lines.append("\(s.ok ? "OK " : "NG ") + s.title + " · " + s.detail)
         }
-        let log = WireLog.shared.snapshot
-        if !log.isEmpty {
-            out.append("—— 最近请求 ——")
-            out.append(contentsOf: log)
-        }
-        return out.joined(separator: "\n")
+        lines.append("--- 最近请求 ---")
+        lines += WireLog.shared.snapshot
+        return lines.joined(separator: "\n")
     }
 }

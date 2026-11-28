@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import UIKit
 
 struct ChatView: View {
@@ -7,27 +8,45 @@ struct ChatView: View {
     var isGroup: Bool = false
 
     @EnvironmentObject private var store: Store
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.m3) private var m
+    @Environment(\.presentationMode) private var presentation
+
     @State private var text = ""
-    @State private var sending = false
-    @State private var showSendRed = false
-    @State private var packet: PacketRef?
+    @State private var showPhoto = false
+    @State private var showFile = false
+    @State private var showVoice = false
+    @State private var showRed = false
+    @State private var showInfo = false
+    @State private var showSearch = false
+    @State private var showFiles = false
+    @State private var forwarding: Message?
+    @State private var packet: String?
+    @State private var viewer: String?
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
     var body: some View {
         VStack(spacing: 0) {
+            header
+
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(list) { message in
-                            row(message, previous: previous(of: message))
+                    LazyVStack(spacing: 10) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { index, message in
+                            if showTime(index) {
+                                Text(Fmt.messageTime(message.createdAt))
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(m.onSurfaceVariant)
+                                    .padding(.vertical, 4)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            row(message, previous: index > 0 ? list[index - 1] : nil)
                                 .id(message.id)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 12)
                 }
                 .onAppear {
                     scroll(proxy, animated: false)
@@ -37,29 +56,323 @@ struct ChatView: View {
                 }
             }
 
+            if let uid = store.typing[chatID] {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.6)
+                    Text("\(name(for: uid)) 正在输入…")
+                        .font(.system(size: 11))
+                        .foregroundColor(m.onSurfaceVariant)
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 2)
+            }
+
             composer
         }
-        .background(Theme.bg(scheme).ignoresSafeArea())
-        .navigationBarTitle(title, displayMode: .inline)
+        .background(m.surface.ignoresSafeArea())
+        .navigationBarHidden(true)
         .onAppear {
+            store.enter(chatID: chatID)
             store.loadHistory(chatID: chatID)
-            Task { await Api.markRead(chatID: chatID) }
+            markRead()
         }
-        .sheet(isPresented: $showSendRed) {
+        .onDisappear { store.leave(chatID: chatID) }
+        .sheet(isPresented: $showPhoto) {
+            ImagePicker { image in
+                if let image {
+                    store.sendImage(image, to: chatID) { err in
+                        if let err { store.show(err) }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showFile) {
+            DocumentPicker { url in
+                if let url {
+                    store.sendFile(url, to: chatID) { err in
+                        if let err { store.show(err) }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showVoice) {
+            VoiceRecorder { url, duration in
+                if let url {
+                    store.sendVoice(url, durationMS: duration, to: chatID) { err in
+                        if let err { store.show(err) }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showRed) {
             SendRedPacketSheet(chatID: chatID, isGroup: isGroup) {
                 store.loadHistory(chatID: chatID)
             }
         }
-        .sheet(item: $packet) { ref in
-            RedPacketSheet(packetID: ref.id) {
-                store.loadHistory(chatID: chatID)
+        .sheet(isPresented: $showInfo) {
+            ChatInfoView(chatID: chatID, fallbackTitle: title, isGroup: isGroup)
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showSearch) {
+            MessageSearchSheet(chatID: chatID).environmentObject(store)
+        }
+        .sheet(isPresented: $showFiles) {
+            ChatFilesSheet(chatID: chatID)
+        }
+        .sheet(item: $forwarding) { message in
+            ForwardSheet(message: message).environmentObject(store)
+        }
+        .sheet(item: Binding(get: { packet.map { PacketRef(id: $0) } },
+                             set: { packet = $0?.id })) { ref in
+            RedPacketSheet(packetID: ref.id) { store.loadHistory(chatID: chatID) }
+        }
+        .fullScreenCover(item: Binding(get: { viewer.map { URLRef(id: $0) } },
+                                       set: { viewer = $0?.id })) { ref in
+            ImageViewer(url: ref.id)
+        }
+    }
+
+    // MARK: 顶栏
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button {
+                presentation.wrappedValue.dismiss()
+                store.leave(chatID: chatID)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(m.onSurface)
+                    .frame(width: 38, height: 38)
+                    .background(m.surfaceHigh)
+                    .clipShape(Circle())
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(m.onSurface)
+                    .lineLimit(1)
+                Text(isGroup ? "群聊 · 3 秒同步" : "私聊 · 3 秒同步")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(m.onSurfaceVariant)
+            }
+            Spacer()
+
+            Button { showSearch = true } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(m.onSurfaceVariant)
+                    .frame(width: 38, height: 38)
+                    .background(m.surfaceHigh)
+                    .clipShape(Circle())
+            }
+
+            Menu {
+                Button { showInfo = true } label: { Label(isGroup ? "群资料" : "聊天信息", systemImage: "info.circle") }
+                Button { showFiles = true } label: { Label("聊天文件", systemImage: "folder") }
+                Button { markRead() } label: { Label("标记已读", systemImage: "checkmark.circle") }
+                Button {
+                    store.loadHistory(chatID: chatID)
+                } label: { Label("刷新", systemImage: "arrow.clockwise") }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(m.onSurfaceVariant)
+                    .frame(width: 38, height: 38)
+                    .background(m.surfaceHigh)
+                    .clipShape(Circle())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(m.surface)
+        .overlay(Rectangle().fill(m.outlineVariant.opacity(0.5)).frame(height: 0.5), alignment: .bottom)
+    }
+
+    // MARK: 消息
+
+    private func showTime(_ index: Int) -> Bool {
+        guard index > 0 else { return true }
+        return list[index].createdAt.timeIntervalSince(list[index - 1].createdAt) > 300
+    }
+
+    private func name(for uid: Int) -> String {
+        if let f = store.friends.first(where: { $0.uid == uid }) { return f.display }
+        return "成员"
+    }
+
+    @ViewBuilder
+    private func row(_ message: Message, previous: Message?) -> some View {
+        if message.isSystem {
+            Text(message.body)
+                .font(.system(size: 11.5))
+                .foregroundColor(m.onSurfaceVariant)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(m.surfaceHigh)
+                .clipShape(Capsule())
+                .frame(maxWidth: .infinity)
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                if message.mine {
+                    Spacer(minLength: 46)
+                } else if previous?.senderID != message.senderID {
+                    Avatar(title: message.senderName.isEmpty ? "?" : String(message.senderName.prefix(1)),
+                           tint: Palette.forID(message.senderID), size: 34,
+                           url: message.senderAvatar)
+                } else {
+                    Color.clear.frame(width: 34, height: 1)
+                }
+
+                VStack(alignment: message.mine ? .trailing : .leading, spacing: 3) {
+                    if isGroup && !message.mine && previous?.senderID != message.senderID {
+                        Text(message.senderName.isEmpty ? "成员\(message.senderID)" : message.senderName)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(m.onSurfaceVariant)
+                            .padding(.leading, 4)
+                    }
+
+                    content(message)
+
+                    Text(Fmt.messageTime(message.createdAt))
+                        .font(.system(size: 9))
+                        .foregroundColor(m.onSurfaceVariant.opacity(0.75))
+                        .padding(.horizontal, 3)
+                }
+
+                if message.mine {
+                    Avatar(title: store.me.initials, tint: store.me.tint, size: 34, url: store.me.avatar)
+                } else {
+                    Spacer(minLength: 46)
+                }
             }
         }
     }
 
-    private func previous(of message: Message) -> Message? {
-        guard let idx = list.firstIndex(where: { $0.id == message.id }), idx > 0 else { return nil }
-        return list[idx - 1]
+    @ViewBuilder
+    private func content(_ message: Message) -> some View {
+        if message.isRedPacket && !message.redPacketID.isEmpty {
+            RedPacketCard(title: message.redPacketTitle, mine: message.mine)
+                .onTapGesture { packet = message.redPacketID }
+        } else if message.deleted {
+            Text("消息已撤回")
+                .font(.system(size: 13))
+                .italic()
+                .foregroundColor(m.onSurfaceVariant)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(m.surfaceHigh)
+                .clipShape(RoundedRectangle(cornerRadius: M3Shape.medium, style: .continuous))
+        } else if message.isImage {
+            MessageImage(chatID: message.chatID, mediaID: message.mediaID) { url in
+                viewer = url
+            }
+        } else if message.isVoice {
+            VoiceBubble(chatID: message.chatID, mediaID: message.mediaID,
+                        seconds: message.voiceSeconds, text: message.voiceText, mine: message.mine)
+        } else if message.type == 4 {
+            FileBubble(chatID: message.chatID, mediaID: message.mediaID, name: message.body)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                if let quote = message.quoted {
+                    HStack(spacing: 7) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(message.mine ? m.onPrimaryContainer : m.primary)
+                            .frame(width: 3)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(quote.name.isEmpty ? "引用" : quote.name)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(message.mine ? m.onPrimaryContainer : m.primary)
+                            Text(quote.text)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(m.onSurfaceVariant)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(7)
+                    .background((message.mine ? m.onPrimaryContainer : m.primary).opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                Text(message.displayText.isEmpty ? " " : message.displayText)
+                    .font(.system(size: 15))
+                    .foregroundColor(message.mine ? m.onPrimaryContainer : m.onSurface)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(message.mine ? m.primaryContainer : m.surfaceHigh)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(maxWidth: 280, alignment: message.mine ? .trailing : .leading)
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = message.previewText
+                    } label: { Label("复制", systemImage: "doc.on.doc") }
+                    Button { forwarding = message } label: { Label("转发", systemImage: "arrowshape.turn.up.right") }
+                    if message.mine {
+                        Button {
+                            Task {
+                                try? await Api.delete(chatID: message.chatID, seq: message.seq)
+                                store.loadHistory(chatID: message.chatID)
+                            }
+                        } label: { Label("撤回", systemImage: "arrow.uturn.backward") }
+                    }
+                }
+        }
+    }
+
+    // MARK: 输入区
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Menu {
+                Button { showPhoto = true } label: { Label("相册", systemImage: "photo") }
+                Button { showFile = true } label: { Label("文件", systemImage: "doc") }
+                Button { showVoice = true } label: { Label("语音", systemImage: "waveform") }
+                Button { showRed = true } label: { Label("红包", systemImage: "envelope") }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(m.onSecondaryContainer)
+                    .frame(width: 42, height: 42)
+                    .background(m.secondaryContainer)
+                    .clipShape(Circle())
+            }
+
+            TextField("发消息…", text: $text, onCommit: send)
+                .font(.system(size: 15))
+                .padding(.horizontal, 15)
+                .frame(minHeight: 42)
+                .background(m.surfaceHigh)
+                .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(canSend ? m.onPrimary : m.onSurfaceVariant)
+                    .frame(width: 42, height: 42)
+                    .background(canSend ? m.primary : m.surfaceHigh)
+                    .clipShape(Circle())
+            }
+            .disabled(!canSend)
+            .buttonStyle(PressStyle())
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(m.surface)
+    }
+
+    private var canSend: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func send() {
+        guard canSend else { return }
+        let body = text
+        text = ""
+        store.send(body, to: chatID)
     }
 
     private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
@@ -72,190 +385,223 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - 消息
-
-    @ViewBuilder
-    private func row(_ message: Message, previous: Message?) -> some View {
-        if message.isSystem {
-            Text(message.body)
-                .font(.system(size: 11.5))
-                .foregroundColor(Theme.sub(scheme))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Theme.surface2(scheme))
-                .clipShape(Capsule())
-                .frame(maxWidth: .infinity)
+    private func markRead() {
+        let maxSeq = list.map { $0.seq }.max() ?? 0
+        if maxSeq > 0 {
+            Task { await Api.markRead(chatID: chatID, maxSeq: maxSeq) }
         } else {
-            HStack(alignment: .top, spacing: 8) {
-                if message.mine {
-                    Spacer(minLength: 44)
-                } else {
-                    Avatar(title: message.senderName.isEmpty ? "?" : String(message.senderName.prefix(1)),
-                           tint: Palette.forID(message.senderID), size: 34)
-                }
-
-                VStack(alignment: message.mine ? .trailing : .leading, spacing: 4) {
-                    if isGroup && !message.mine {
-                        Text(message.senderName.isEmpty ? "成员\(message.senderID)" : message.senderName)
-                            .font(.system(size: 11))
-                            .foregroundColor(Theme.sub(scheme))
-                            .padding(.leading, 2)
-                    }
-
-                    bubble(message)
-
-                    HStack(spacing: 4) {
-                        Text(Fmt.messageTime(message.createdAt))
-                            .font(.system(size: 10))
-                            .foregroundColor(Theme.sub(scheme).opacity(0.8))
-                        if message.mine {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundColor(Theme.sub(scheme).opacity(0.7))
-                        }
-                    }
-                    .padding(.horizontal, 3)
-                }
-
-                if message.mine {
-                    Avatar(title: store.me.initials, tint: store.me.tint, size: 34)
-                } else {
-                    Spacer(minLength: 44)
-                }
-            }
+            Task { await Api.markRead(chatID: chatID) }
         }
-    }
-
-    private func bubble(_ message: Message) -> some View {
-        if message.isRedPacket && !message.redPacketID.isEmpty {
-            return AnyView(RedPacketCard(title: message.redPacketTitle,
-                                         mine: message.mine,
-                                         claimed: false)
-                .onTapGesture { packet = PacketRef(id: message.redPacketID) })
-        }
-        return AnyView(normalBubble(message))
-    }
-
-    private func normalBubble(_ message: Message) -> some View {
-        Group {
-            if message.deleted {
-                Text("消息已撤回")
-                    .font(.system(size: 13.5))
-                    .italic()
-                    .foregroundColor(Theme.sub(scheme))
-            } else if message.isImage {
-                HStack(spacing: 8) {
-                    Image(systemName: "photo")
-                        .font(.system(size: 15))
-                        .foregroundColor(Theme.sub(scheme))
-                    Text("图片 \(message.mediaID)")
-                        .font(.system(size: 13.5))
-                        .foregroundColor(Theme.text(scheme))
-                }
-            } else if message.isVoice {
-                HStack(spacing: 8) {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 14))
-                        .foregroundColor(Theme.text(scheme))
-                    Text(message.voiceText.isEmpty ? "语音 \(message.voiceSeconds)\"" : message.voiceText)
-                        .font(.system(size: 13.5))
-                        .foregroundColor(Theme.text(scheme))
-                        .lineLimit(3)
-                }
-            } else {
-                Text(message.body.isEmpty ? " " : message.body)
-                    .font(.system(size: 15))
-                    .foregroundColor(Theme.text(scheme))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(message.mine ? Theme.bubbleOut(scheme) : Theme.bubbleIn(scheme))
-        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(Theme.line(scheme), lineWidth: message.mine ? 0 : 1)
-        )
-        .frame(maxWidth: 280, alignment: message.mine ? .trailing : .leading)
-        .contextMenu {
-            Button {
-                UIPasteboard.general.string = message.previewText
-            } label: {
-                Label("复制", systemImage: "doc.on.doc")
-            }
-            if message.mine && !message.deleted {
-                Button {
-                    Task {
-                        try? await Api.delete(chatID: message.chatID, seq: message.seq)
-                        store.loadHistory(chatID: message.chatID)
-                    }
-                } label: {
-                    Label("撤回", systemImage: "arrow.uturn.backward")
-                }
-            }
-        }
-    }
-
-    // MARK: - 输入
-
-    private var composer: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(Theme.line(scheme)).frame(height: 1)
-            HStack(alignment: .bottom, spacing: 9) {
-                Button {
-                    showSendRed = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Theme.text(scheme))
-                        .frame(width: 36, height: 36)
-                        .background(Theme.surface2(scheme))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(PressStyle())
-
-                TextField("发消息…", text: $text, onCommit: send)
-                    .font(.system(size: 15))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 10)
-                    .background(Theme.surface(scheme))
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Theme.line(scheme), lineWidth: 1))
-
-                Button(action: send) {
-                    Image(systemName: sending ? "clock" : "arrow.up")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 36, height: 36)
-                        .background(canSend ? Theme.accent : Theme.sub(scheme).opacity(0.45))
-                        .clipShape(Circle())
-                }
-                .disabled(!canSend)
-                .buttonStyle(PressStyle())
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
-        }
-        .background(Theme.surface(scheme).ignoresSafeArea(edges: .bottom))
-    }
-
-    private var canSend: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending
-    }
-
-    private func send() {
-        guard canSend else { return }
-        let body = text
-        text = ""
-        sending = true
-        store.send(body, to: chatID)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sending = false }
     }
 }
 
-/// sheet(item:) 要 Identifiable
-struct PacketRef: Identifiable {
-    let id: String
+// MARK: - 图片气泡
+
+struct MessageImage: View {
+    let chatID: Int
+    let mediaID: Int
+    var onTap: (String) -> Void
+
+    @Environment(\.m3) private var m
+    @State private var url = ""
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            if url.isEmpty {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(m.surfaceHigh)
+                    .frame(width: 180, height: 130)
+                    .overlay(
+                        Group {
+                            if failed {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundColor(m.onSurfaceVariant)
+                            } else {
+                                ProgressView()
+                            }
+                        }
+                    )
+            } else {
+                WebImage(url: url)
+                    .frame(width: 200, height: 200)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+        }
+        .onAppear(perform: load)
+        .onTapGesture { if !url.isEmpty { onTap(url) } }
+    }
+
+    private func load() {
+        guard url.isEmpty else { return }
+        Task {
+            let link = await Api.mediaURL(chatID: chatID, mediaID: mediaID)
+            await MainActor.run {
+                url = link
+                failed = link.isEmpty
+            }
+        }
+    }
+}
+
+// MARK: - 语音气泡
+
+struct VoiceBubble: View {
+    let chatID: Int
+    let mediaID: Int
+    let seconds: Int
+    let text: String
+    let mine: Bool
+
+    @Environment(\.m3) private var m
+    @State private var player: AVPlayer?
+    @State private var playing = false
+
+    var body: some View {
+        Button(action: play) {
+            HStack(spacing: 8) {
+                Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 18))
+                Image(systemName: "waveform")
+                    .font(.system(size: 13))
+                Text("\(seconds)\"")
+                    .font(.system(size: 12, weight: .medium))
+                if !text.isEmpty {
+                    Text(text)
+                        .font(.system(size: 12.5))
+                        .lineLimit(2)
+                        .padding(.leading, 2)
+                }
+            }
+            .foregroundColor(mine ? m.onPrimaryContainer : m.onSurface)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(mine ? m.primaryContainer : m.surfaceHigh)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private func play() {
+        if playing {
+            player?.pause()
+            playing = false
+            return
+        }
+        Task {
+            let link = await Api.mediaURL(chatID: chatID, mediaID: mediaID, kind: "voice")
+            guard let u = URL(string: link) else { return }
+            await MainActor.run {
+                let p = AVPlayer(url: u)
+                player = p
+                p.play()
+                playing = true
+                NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
+                                                       object: p.currentItem, queue: .main) { _ in
+                    playing = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 文件气泡
+
+struct FileBubble: View {
+    let chatID: Int
+    let mediaID: Int
+    let name: String
+
+    @Environment(\.m3) private var m
+    @State private var busy = false
+    @State private var sheet: URL?
+
+    var body: some View {
+        Button(action: download) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9).fill(m.tertiaryContainer).frame(width: 34, height: 34)
+                    Image(systemName: "doc.fill").font(.system(size: 15)).foregroundColor(m.onTertiaryContainer)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name.isEmpty ? "文件" : name)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(m.onSurface)
+                        .lineLimit(2)
+                    Text(busy ? "下载中…" : "点击打开")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(m.onSurfaceVariant)
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: 230, alignment: .leading)
+            .background(m.surfaceHigh)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(PressStyle())
+        .sheet(item: Binding(get: { sheet.map { URLRef(id: $0.absoluteString) } },
+                             set: { _ in sheet = nil })) { ref in
+            if let url = URL(string: ref.id) { ActivityView(items: [url]) }
+        }
+    }
+
+    private func download() {
+        guard !busy else { return }
+        busy = true
+        Task {
+            let link = await Api.mediaURL(chatID: chatID, mediaID: mediaID, kind: "orig")
+            guard let remote = URL(string: link),
+                  let (data, _) = try? await URLSession.shared.ocData(URLRequest(url: remote)) else {
+                await MainActor.run { busy = false }
+                return
+            }
+            let tmp = FileManager.default.temporaryDirectory
+                .appendingPathComponent(name.isEmpty ? "file_\(mediaID)" : name)
+            try? data.write(to: tmp)
+            await MainActor.run {
+                busy = false
+                sheet = tmp
+            }
+        }
+    }
+}
+
+// MARK: - 辅助
+
+struct PacketRef: Identifiable { let id: String }
+struct URLRef: Identifiable { let id: String }
+
+struct ImageViewer: View {
+    let url: String
+    @Environment(\.presentationMode) private var presentation
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            WebImage(url: url, contentMode: .fit)
+                .ignoresSafeArea()
+            Button {
+                presentation.wrappedValue.dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Color.white.opacity(0.18))
+                    .clipShape(Circle())
+            }
+            .padding(20)
+        }
+    }
+}
+
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

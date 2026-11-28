@@ -1,6 +1,9 @@
 import Foundation
 import Combine
+import UIKit
 
+/// 全局状态：会话、消息、好友、朋友圈、轮询。
+/// 实时性靠两条腿：WebSocket 推事件 + 3 秒 RPC 轮询兜底（WS 被中间设备掐断时仍然能收到）。
 final class Store: ObservableObject {
 
     static let shared = Store()
@@ -10,23 +13,53 @@ final class Store: ObservableObject {
     @Published var dialogs: [Dialog] = []
     @Published var friends: [Friend] = []
     @Published var messages: [Int: [Message]] = [:]
+    @Published var friendRequests: [FriendRequest] = []
+    @Published var moments: [Moment] = []
     @Published var announcement: Bootstrap.Announcement?
     @Published var loading = false
     @Published var toast: String?
     @Published var lastError: String?
 
+    /// 正在看的会话：轮询会优先拉它的新消息
+    @Published var activeChatID: Int?
+    /// chatID → 正在输入的人
+    @Published var typing: [Int: Int] = [:]
+
     private var toastToken = 0
+    private var pollTimer: Timer?
+    private var polling = false
+    private var tick = 0
+    private var observers: [NSObjectProtocol] = []
+
+    var unreadTotal: Int { dialogs.reduce(0) { $0 + $1.unread } }
+    var pendingRequests: Int { friendRequests.filter { $0.pending && $0.incoming }.count }
 
     private init() {
         Live.shared.onEvent = { [weak self] event in
             self?.handle(event)
         }
-        NotificationCenter.default.addObserver(forName: .oldchatAuthExpired, object: nil, queue: .main) { [weak self] _ in
+
+        observers.append(NotificationCenter.default.addObserver(
+            forName: .oldchatAuthExpired, object: nil, queue: .main) { [weak self] _ in
             self?.forceLogout()
-        }
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, Prefs.loggedIn else { return }
+            self.startPolling()
+            Task { await self.pollTick() }
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.stopPolling()
+        })
     }
 
-    // MARK: - 启动
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    // MARK: - 启动 / 登录
 
     func start() {
         Task {
@@ -41,11 +74,10 @@ final class Store: ObservableObject {
             if Prefs.loggedIn {
                 await self.refreshAll()
                 Live.shared.start()
+                self.startPolling()
             }
         }
     }
-
-    // MARK: - 登录
 
     func login(username: String, password: String, register: Bool, nickname: String,
                email: String = "", emailCode: String = "") {
@@ -68,6 +100,7 @@ final class Store: ObservableObject {
                 }
                 await self.refreshAll()
                 Live.shared.start()
+                self.startPolling()
             } catch {
                 await MainActor.run {
                     self.loading = false
@@ -79,15 +112,15 @@ final class Store: ObservableObject {
     }
 
     func logout() {
+        stopPolling()
         Task {
             await Api.logout()
-            await MainActor.run {
-                self.reset()
-            }
+            await MainActor.run { self.reset() }
         }
     }
 
     private func forceLogout() {
+        stopPolling()
         Prefs.clearAccount()
         reset()
         show("登录已失效，请重新登录")
@@ -100,6 +133,9 @@ final class Store: ObservableObject {
         dialogs = []
         friends = []
         messages = [:]
+        friendRequests = []
+        moments = []
+        activeChatID = nil
     }
 
     // MARK: - 拉数据
@@ -117,6 +153,7 @@ final class Store: ObservableObject {
                 self.dialogs = dialogs.sorted { $0.activity > $1.activity }
                 self.friends = friends
             }
+            await loadRequests()
         } catch {
             await MainActor.run { self.lastError = error.localizedDescription }
         }
@@ -128,7 +165,7 @@ final class Store: ObservableObject {
             let list = try await Api.dialogs()
             await MainActor.run { self.dialogs = list.sorted { $0.activity > $1.activity } }
         } catch {
-            await MainActor.run { self.lastError = error.localizedDescription }
+            // 轮询里的失败不打扰用户
         }
     }
 
@@ -142,12 +179,162 @@ final class Store: ObservableObject {
         }
     }
 
+    func loadRequests() async {
+        guard Prefs.loggedIn else { return }
+        do {
+            let list = try await Api.friendRequests()
+            await MainActor.run { self.friendRequests = list }
+        } catch {
+            // 好友申请拿不到不影响主流程
+        }
+    }
+
+    // MARK: - 3 秒轮询
+
+    func startPolling() {
+        guard Prefs.loggedIn, pollTimer == nil else { return }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            Task { await self.pollTick() }
+        }
+    }
+
+    func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    private func pollTick() async {
+        guard Prefs.loggedIn, !polling else { return }
+        polling = true
+        defer { polling = false }
+        tick += 1
+
+        await pollActiveChat()
+
+        // 奇数轮拉增量事件，偶数轮刷会话列表，避免每 3 秒打两份全量
+        if tick % 2 == 1 {
+            await pollDifference()
+        } else {
+            await loadDialogs()
+        }
+
+        if tick % 5 == 0 { await loadRequests() }
+        if tick % 20 == 0 { await refreshFriendPresence() }
+    }
+
+    /// 当前会话只拉 seq 之后的新消息
+    private func pollActiveChat() async {
+        guard let chatID = activeChatID else { return }
+        let last = (messages[chatID] ?? []).map { $0.seq }.max() ?? 0
+        do {
+            let list = try await Api.newer(chatID: chatID, after: last)
+            guard !list.isEmpty else { return }
+            await MainActor.run {
+                var current = self.messages[chatID] ?? []
+                let known = Set(current.map { $0.seq })
+                current += list.filter { !known.contains($0.seq) }
+                self.messages[chatID] = current.sorted { $0.seq < $1.seq }
+                if let idx = self.dialogs.firstIndex(where: { $0.chatID == chatID }) {
+                    self.dialogs[idx].unread = 0
+                    self.dialogs[idx].mentions = 0
+                }
+            }
+            let maxSeq = list.map { $0.seq }.max() ?? 0
+            if maxSeq > 0 { await Api.markRead(chatID: chatID, maxSeq: maxSeq) }
+        } catch {
+            // 下次再试
+        }
+    }
+
+    private func pollDifference() async {
+        do {
+            let d = try await Api.syncDifference(pts: Prefs.pts)
+            if d.tooLong {
+                if d.serverPTS > 0 { Prefs.pts = d.serverPTS }
+                await refreshAll()
+                await loadMoments()
+                return
+            }
+            if d.pts > 0 { Prefs.pts = d.pts }
+            var needsDialogs = false
+
+            for event in d.events {
+                let kind = jsonInt(event["kind"]) ?? 0
+                switch kind {
+                case 1:
+                    if let raw = event.o("payload")?.o("message") {
+                        let cid = jsonInt(raw["chat_id"]) ?? jsonInt(event["chat_id"]) ?? 0
+                        if cid > 0, let m = Message.from(raw, chatID: cid, myUID: Prefs.uid, type: "group") {
+                            await MainActor.run { self.append(m) }
+                            needsDialogs = true
+                        }
+                    }
+                case 4:
+                    needsDialogs = true
+                case 8:
+                    await loadRequests()
+                default:
+                    needsDialogs = true
+                }
+            }
+
+            for raw in d.messages {
+                let cid = jsonInt(raw["chat_id"]) ?? 0
+                if cid > 0, let m = Message.from(raw, chatID: cid, myUID: Prefs.uid, type: "group") {
+                    await MainActor.run { self.append(m) }
+                }
+            }
+
+            if needsDialogs || !d.dialogs.isEmpty {
+                await loadDialogs()
+            }
+        } catch {
+            // 轮询失败静默
+        }
+    }
+
+    private func refreshFriendPresence() async {
+        guard !friends.isEmpty else { return }
+        do {
+            let ids = friends.map { $0.uid }
+            let list = try await Api.users(ids: Array(ids.prefix(100)))
+            guard !list.isEmpty else { return }
+            await MainActor.run {
+                var map: [Int: UserProfile] = [:]
+                for p in list { map[p.uid] = p }
+                self.friends = self.friends.map { friend in
+                    guard let p = map[friend.uid] else { return friend }
+                    var f = friend
+                    f.nickname = p.nickname.isEmpty ? friend.nickname : p.nickname
+                    f.avatar = p.avatar.isEmpty ? friend.avatar : p.avatar
+                    return f
+                }
+            }
+        } catch {
+        }
+    }
+
     // MARK: - 会话
 
-    func loadHistory(chatID: Int, before: Int = 0) {
+    /// 进入会话：重置未读、开轮询
+    func enter(chatID: Int) {
+        activeChatID = chatID
+        if let idx = dialogs.firstIndex(where: { $0.chatID == chatID }) {
+            dialogs[idx].unread = 0
+            dialogs[idx].mentions = 0
+        }
+        startPolling()
+    }
+
+    func leave(chatID: Int) {
+        if activeChatID == chatID { activeChatID = nil }
+    }
+
+    func loadHistory(chatID: Int, before: Int = 0, limit: Int = 40) {
         Task {
             do {
-                let list = try await Api.history(chatID: chatID, before: before)
+                let list = try await Api.history(chatID: chatID, before: before, limit: limit)
                 await MainActor.run {
                     if before == 0 {
                         self.messages[chatID] = list
@@ -168,22 +355,59 @@ final class Store: ObservableObject {
         guard !body.isEmpty else { return }
         Task {
             do {
-                if let message = try await Api.send(chatID: chatID, text: body) {
+                if let message = try await Api.sendRich(chatID: chatID, type: 1, body: body) {
                     await MainActor.run { self.append(message) }
                 } else {
-                    // 有的服务端只回 ok，不回声；稍后拉一次历史
                     self.loadHistory(chatID: chatID)
                 }
-                await MainActor.run {
-                    if let idx = self.dialogs.firstIndex(where: { $0.chatID == chatID }) {
-                        self.dialogs[idx].preview = body
-                        self.dialogs[idx].activity = Date()
-                        let item = self.dialogs.remove(at: idx)
-                        self.dialogs.insert(item, at: 0)
-                    }
-                }
+                await MainActor.run { self.bump(chatID: chatID, preview: body) }
             } catch {
                 await MainActor.run { self.show(error.localizedDescription) }
+            }
+        }
+    }
+
+    func sendImage(_ image: UIImage, to chatID: Int, done: @escaping (String?) -> Void) {
+        Task {
+            do {
+                let m = try await Api.sendImage(chatID: chatID, image: image)
+                await MainActor.run {
+                    if let m { self.append(m) }
+                    self.bump(chatID: chatID, preview: "[图片]")
+                    done(nil)
+                }
+            } catch {
+                await MainActor.run { done(error.localizedDescription) }
+            }
+        }
+    }
+
+    func sendFile(_ url: URL, to chatID: Int, done: @escaping (String?) -> Void) {
+        Task {
+            do {
+                let m = try await Api.sendFile(chatID: chatID, fileURL: url)
+                await MainActor.run {
+                    if let m { self.append(m) }
+                    self.bump(chatID: chatID, preview: "[文件] \(url.lastPathComponent)")
+                    done(nil)
+                }
+            } catch {
+                await MainActor.run { done(error.localizedDescription) }
+            }
+        }
+    }
+
+    func sendVoice(_ url: URL, durationMS: Int, to chatID: Int, done: @escaping (String?) -> Void) {
+        Task {
+            do {
+                let m = try await Api.sendVoice(chatID: chatID, fileURL: url, durationMS: durationMS)
+                await MainActor.run {
+                    if let m { self.append(m) }
+                    self.bump(chatID: chatID, preview: "[语音]")
+                    done(nil)
+                }
+            } catch {
+                await MainActor.run { done(error.localizedDescription) }
             }
         }
     }
@@ -201,6 +425,89 @@ final class Store: ObservableObject {
                 } else {
                     await MainActor.run { self.show("无法打开会话") }
                 }
+            } catch {
+                await MainActor.run { self.show(error.localizedDescription) }
+            }
+        }
+    }
+
+    // MARK: - 朋友圈
+
+    func loadMoments(before: Int = 0) async {
+        guard Prefs.loggedIn else { return }
+        do {
+            let list = try await Api.momentsFeed(beforeID: before)
+            await MainActor.run {
+                if before == 0 {
+                    self.moments = list
+                } else {
+                    let known = Set(self.moments.map { $0.id })
+                    self.moments += list.filter { !known.contains($0.id) }
+                }
+            }
+        } catch {
+            await MainActor.run { self.lastError = error.localizedDescription }
+        }
+    }
+
+    func postMoment(_ body: String, images: [UIImage], done: @escaping (String?) -> Void) {
+        Task {
+            var ids: [Int] = []
+            do {
+                for image in images {
+                    guard let data = image.jpegData(compressionQuality: 0.82) else { continue }
+                    let id = try await Api.upload(data, mime: "image/jpeg",
+                                                  filename: "moment_\(Int(Date().timeIntervalSince1970)).jpg")
+                    ids.append(id)
+                }
+                _ = try await Api.createMoment(body: body, mediaIDs: ids)
+                await self.loadMoments()
+                await MainActor.run { done(nil) }
+            } catch {
+                await MainActor.run { done(error.localizedDescription) }
+            }
+        }
+    }
+
+    func like(_ moment: Moment) {
+        Task {
+            do {
+                let r = try await Api.likeMoment(id: moment.id)
+                await MainActor.run {
+                    guard let idx = self.moments.firstIndex(where: { $0.id == moment.id }) else { return }
+                    self.moments[idx].liked = r.liked
+                    self.moments[idx].likeCount = r.count > 0 ? r.count : max(0, self.moments[idx].likeCount + (r.liked ? 1 : -1))
+                }
+            } catch {
+                await MainActor.run { self.show(error.localizedDescription) }
+            }
+        }
+    }
+
+    func comment(_ moment: Moment, text: String, done: @escaping (String?) -> Void) {
+        Task {
+            do {
+                if let c = try await Api.commentMoment(id: moment.id, body: text) {
+                    await MainActor.run {
+                        guard let idx = self.moments.firstIndex(where: { $0.id == moment.id }) else { return }
+                        self.moments[idx].comments.append(c)
+                        done(nil)
+                    }
+                } else {
+                    await self.loadMoments()
+                    await MainActor.run { done(nil) }
+                }
+            } catch {
+                await MainActor.run { done(error.localizedDescription) }
+            }
+        }
+    }
+
+    func deleteMoment(_ moment: Moment) {
+        Task {
+            do {
+                try await Api.deleteMoment(id: moment.id)
+                await MainActor.run { self.moments.removeAll { $0.id == moment.id } }
             } catch {
                 await MainActor.run { self.show(error.localizedDescription) }
             }
@@ -229,7 +536,8 @@ final class Store: ObservableObject {
             if let m = Message.from(raw, chatID: chatID, myUID: Prefs.uid, type: "group") {
                 append(m)
             }
-            bumpDialog(chatID: chatID, preview: (raw["body"] as? String) ?? "")
+            typing[chatID] = nil
+            bump(chatID: chatID, preview: (raw["body"] as? String) ?? "")
 
         case "msg_delete":
             guard let chatID = jsonInt(event["chat_id"]),
@@ -238,6 +546,15 @@ final class Store: ObservableObject {
                 list[idx].deleted = true
                 list[idx].body = ""
                 messages[chatID] = list
+            }
+
+        case "typing":
+            if let chatID = jsonInt(event["chat_id"]),
+               let uid = jsonInt(event["user_id"]), uid != Prefs.uid {
+                typing[chatID] = uid
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                    if self?.typing[chatID] == uid { self?.typing[chatID] = nil }
+                }
             }
 
         case "upd":
@@ -249,7 +566,7 @@ final class Store: ObservableObject {
                 NotificationCenter.default.post(name: .oldchatAuthExpired, object: nil)
             }
 
-        case "typing", "presence", "pong":
+        case "presence", "pong":
             break
 
         default:
@@ -264,13 +581,14 @@ final class Store: ObservableObject {
         messages[message.chatID] = list.sorted { $0.seq < $1.seq }
     }
 
-    private func bumpDialog(chatID: Int, preview: String) {
+    private func bump(chatID: Int, preview: String) {
         guard let idx = dialogs.firstIndex(where: { $0.chatID == chatID }) else {
             Task { await loadDialogs() }
             return
         }
         dialogs[idx].preview = preview.isEmpty ? dialogs[idx].preview : preview
         dialogs[idx].activity = Date()
+        if activeChatID != chatID { dialogs[idx].unread += 1 }
         let item = dialogs.remove(at: idx)
         dialogs.insert(item, at: 0)
     }
