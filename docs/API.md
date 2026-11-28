@@ -1,0 +1,509 @@
+# 旧聊 Next (OldChat Next) v1.0.23 协议与 API 文档
+
+> 逆向对象：`旧聊_1.0.23-dev.apk`（549,397 B，sha256 `6cd99472…1bbb45b`）
+> 包名 `oldchat.cn.mcl.debug`　显示名「旧聊」　versionName `1.0.23-dev` / code `10023`
+> minSdk 9 / targetSdk 26　dex 691 KB、无 native 库、无第三方网络库
+> 文档基于反编译代码 + 对线上服务器的实测（握手、`sys.getServerKeys`、`auth.login` 均跑通）
+
+---
+
+## 1. 总体结构
+
+旧聊 Next 没有 REST 风格的资源接口，只有**一条加密 RPC 通道**：
+
+```
+GET  /v3/keys           服务器静态公钥（X25519）
+POST /v3/rpc            Noise NK 握手 + 批量 RPC（二进制帧）
+WS   /v3/ws             实时事件（同样走 Noise 帧）
+POST /v3/crash/report   崩溃上报（明文 JSON）
+GET  /bootstrap.json    分发配置：主服务器地址、公告、更新、公钥（走独立分发节点）
+```
+
+* 所有业务调用都是 `{"calls":[{"id":1,"m":"模块.方法","p":{…}}]}`，一次 HTTP 可以带多条（客户端初始同步一次带 6 条）。
+* 传输层是自实现的 **Noise_NK_25519_ChaChaPoly_SHA256**（prologue `ocnext-v3`），应用层不额外加密，但整条 JSON 都在 ChaCha20-Poly1305 里。
+* 鉴权只有一枚 **access_token**，放在 RPC 请求体的 `token` 字段，不走 Header。刷新用 `refresh_token`（`auth.*` 之外没有独立刷新接口，见 §7）。
+
+### 1.1 分发与寻址
+
+`http://oc.mcl0.cn/bootstrap.json`（备用 `http://oc.mcl0.dpdns.org`）：
+
+```json
+{
+  "schema_version": 1,
+  "updated_at": 1795867517824,
+  "base_url": "http://39.106.204.155",
+  "backup_urls": [],
+  "server_keys": [{ "key_id": 1, "public_hex": "e31a2df4…770a241", "active": true }],
+  "announcement": { "id": "welcome-v3", "title": "…", "body": "…", "force": false, "url": "" },
+  "update":     { "version_code": 10023, "version_name": "1.0.23", "apk_url": "…", "apk_size": 549397, "sha256": "…", "changelog": "…", "force": false },
+  "dev_update": { "version_code": 10027, "version_name": "1.0.27-dev", "apk_url": "https://oldchat.cn-nb2.rains3.com/apk/ocnext-1.0.27-dev.apk", "…": "…" }
+}
+```
+
+* `base_url` 是**当前生效的服务端**；本地若设了「手动服务器」则忽略下发的值。
+* `server_keys` 与 `/v3/keys` 结构一致，客户端两者都会用（启动时先用 bootstrap 里的，失败再拉 `/v3/keys`）。
+* `dev_update` 只对开了「开发版更新」的客户端生效，且 version_code 需 ≥ `update`。
+
+服务器实测：
+
+```
+GET http://39.106.204.155/v3/keys
+{"keys":[{"key_id":1,"public_hex":"e31a2df4e006db86b706753eb2713f971f504914e50a8b89733352700770a241","active":true,"created_at":1795782626232}]}
+```
+
+---
+
+## 2. 二进制帧
+
+所有加密报文都是 `26 字节头 + 载荷`，头部本身作为 AEAD 的 AAD（不加密但被认证）。
+
+| 偏移 | 长度 | 含义 |
+|---|---|---|
+| 0 | 1 | 版本，固定 `0x01` |
+| 1 | 1 | `(type << 6) | key_id`（key_id 低 6 位） |
+| 2 | 16 | `session_id`；握手第一帧全 0 |
+| 18 | 8 | `counter`，大端 u64 |
+| 26 | n | `ciphertext || tag(16)` |
+
+`type`：
+
+| 值 | 名称 | 说明 |
+|---|---|---|
+| 0 | DATA | 普通加密数据（RPC 请求体 / WS 消息） |
+| 1 | HANDSHAKE_MSG1 | 客户端握手，载荷 = 32B 临时公钥 + 密文 |
+| 2 | HANDSHAKE_MSG2 | 服务器握手响应（仅服务端发） |
+| 3 | TICKET_RESUME | 断线恢复：`u16 ticket 长度 + ticket + 密文` |
+
+`nonce` 是 12 字节：前 4 字节 0，后 8 字节为 counter 的**小端** u64。
+
+```
+nonce = 00000000 || counter.to_le_bytes(8)
+```
+
+服务端数据帧的 counter 是独立序列，解密时必须用响应头里的 counter，不能复用自己发出的值。
+
+---
+
+## 3. Noise NK 握手
+
+### 3.1 初始化哈希
+
+```text
+h  = "Noise_NK_25519_ChaChaPoly_SHA256"（长度 ≤32 时右侧补 0 到 32 字节；>32 时取 SHA-256）
+ck = h
+h  = SHA256(h || "ocnext-v3")
+h  = SHA256(h || server_static_pub)     // 32B，来自 /v3/keys 的 public_hex
+```
+
+### 3.2 第一条消息（客户端 → 服务端）
+
+```text
+e       = X25519 临时密钥对（每次握手新生成）
+h       = SHA256(h || ePub)
+ck, k   = HKDF(ck, DH(ePriv, server_static_pub))
+ct      = ChaCha20Poly1305(k, nonce=0, AAD=h, plaintext='{"client":"ocnext-android"}')
+h       = SHA256(h || ct)
+frame   = header(type=1, key_id, sid=0, counter=0) || ePub(32) || ct
+POST /v3/rpc, Content-Type: application/octet-stream
+```
+
+`HKDF(ck, ikm)` 的具体实现（非标准 HKDF-Expand 全量，只取两块）：
+
+```text
+prk  = HMAC-SHA256(key=ck, msg=ikm)
+okm1 = HMAC-SHA256(key=prk, msg=0x01)
+okm2 = HMAC-SHA256(key=prk, msg=okm1 || 0x02)
+return (okm1, okm2)      // okm1 → 新 ck，okm2 → 会话密钥
+```
+
+### 3.3 第二条消息（服务端 → 客户端）
+
+```text
+frame[0]=1, frame[1]>>6 == 2
+sid      = frame[2:18]
+server_e = frame[26:58]
+ct2      = frame[58:]
+h        = SHA256(h || server_e)
+ck, k    = HKDF(ck, DH(ePriv, server_e))
+pt       = ChaCha20Poly1305.open(k, nonce=0, AAD=h, ct2)
+h        = SHA256(h || ct2)
+c2s, s2c = HKDF(ck, "")        // ikm 为空
+```
+
+`pt` 实测：
+
+```json
+{"session_id":"e4dfc828c2add09b9fa85a1134d33d7b",
+ "ticket":"O7kjp/PrMYZS3/E+nAAQUk1sL2LgmX8HeF4hEp6lCv1i8…",
+ "expires_at":1796473841321,
+ "rekey_at":1795955441321}
+```
+
+* `ticket` 是 base64（会话恢复票据，服务端签发，客户端只存不解析）。
+* `expires_at` 之后要重新握手；`rekey_at` 早于过期时间，客户端到点主动重连。
+* `session_id` 与响应头里的 16 字节一致。
+
+### 3.4 会话恢复（type=3）
+
+发送失败若拿到 `SESSION_REQUIRED`，客户端把 `sNeedTicketResume` 置位并重发一次：
+
+```text
+frame = header(type=3, key_id, sid, counter) || u16_be(ticket.length) || ticket || ct
+```
+
+若拿到 `REPLAY_DETECTED`（counter 被判定重放），直接清空会话重新握手。客户端对这两种错误各重试一次，仍失败才报错。
+
+---
+
+## 4. HTTP RPC
+
+```
+POST {base_url}/v3/rpc
+Content-Type: application/octet-stream
+Body: 加密帧
+```
+
+请求明文：
+
+```json
+{
+  "token": "<access_token>",           // 仅登录态需要，匿名接口可省
+  "calls": [
+    {"id": 1, "m": "users.me", "p": {}},
+    {"id": 3, "m": "dialogs.get", "p": {"since_ms": 0, "limit": 200}}
+  ]
+}
+```
+
+响应明文：
+
+```json
+{"results":[
+  {"id":1, "ok":true,  "r":{...}},
+  {"id":3, "ok":false, "err":"NOT_MEMBER", "msg":"你不在该群"}
+]}
+```
+
+* `id` 由客户端自定，只用于对账，不要求连续。
+* `ok=false` 时还有 `err`（机器码）与 `msg`（给用户看的文案）。
+* 单条失败不影响同批其他调用。
+
+### 4.1 HTTP 层错误
+
+| 状态 | 含义 | 客户端处理 |
+|---|---|---|
+| 200 | 正常（响应体仍需解密） | 解 `results` |
+| 401 / 403 | 令牌失效 / 无权限 | 读错误文本，`UNAUTHORIZED` 会触发登录失效 |
+| 429 | 限流 | 响应体是纯文本 `FLOOD_WAIT_<秒>`，没有则按 3 秒 |
+| 其他 | `HTTP_<code>` | 整批调用都标记失败 |
+
+RPC 错误码里值得处理的：`UNAUTHORIZED`、`PERMISSION_DENIED`、`NOT_MEMBER`、`SESSION_REQUIRED`、`REPLAY_DETECTED`、`INVALID_CREDENTIALS`。
+
+---
+
+## 5. WebSocket 实时通道
+
+* 地址：把 `http(s)://host` 换成 `ws(s)://host` 再加 `/v3/ws`。
+* 自实现 RFC6455（帧 ≤4 MB），**二进制帧**承载 Noise 帧；服务端不支持文本帧。
+* 连上后先发加密的 hello：
+
+```json
+{"type":"hello","token":"<access_token>","pts":12345,"foreground":true}
+```
+
+* 之后每 45 秒发 `{"type":"ping"}`；服务端回 `{"type":"pong"}`（客户端不强制校验）。
+* 断线重连：`1s << min(attempt,5)`，上限 30 s，带 ±20% 抖动。
+
+### 5.1 服务端事件
+
+| type | 字段 | 说明 |
+|---|---|---|
+| `hello_ok` | — | 鉴权通过；客户端标记已连接并立刻做一次增量同步 |
+| `error` | `err` | `UNAUTHORIZED` 时强制登出 |
+| `msg` | `chat_id`, `message`, `sender` | 新消息（群聊也会推） |
+| `msg_delete` | `chat_id`, `seq`, `is_latest`, `last_preview` | 撤回/删除 |
+| `typing` | `chat_id`, `user_id` | 正在输入 |
+| `presence` | `user_id`, `online`, `status` | 在线状态 |
+| `upd` | `pts`, `events[]` | 增量事件；`events[i] = {kind, chat_id, payload}`，`kind` 见下 |
+
+`upd.events[].kind`：
+
+| kind | payload | 说明 |
+|---|---|---|
+| 1 | `{message:{…}}` | 新消息（与 `msg` 等价，用于补漏） |
+| 4 | `{seq, preview}` | 有人 @ 你 |
+| 8 | `{event:"friend_request", request_id}` | 新的好友申请 |
+
+---
+
+## 6. RPC 方法清单（52 个）
+
+> `p` 为参数对象；「需登录」列表示必须带 `token`。
+> 方法名不是猜的：对线上服务端批量发了一遍，全部命中路由（返回 `UNAUTHORIZED` 而不是 `UNKNOWN_METHOD`），另加一个 `no.suchMethod` 做对照，确实返回 `UNKNOWN_METHOD`。
+> 标注「客户端解析」的返回结构来自反编译里的读取代码，服务端多返回的字段会被忽略。
+
+### 6.1 认证
+
+| 方法 | 需登录 | 参数 |
+|---|---|---|
+| `auth.login` | 否 | `username`, `password`, `model`, `os_version`, `client_version` |
+| `auth.register` | 否 | `username`, `password`, `nickname`（可选 `email`, `email_code`） |
+| `auth.sendEmailCode` | 否 | `email`, `purpose`（`register` / `recover` / `bind`） |
+| `auth.recoverAccount` | 否 | `email`, `email_code` |
+| `auth.resetPassword` | 否 | `email`, `email_code`, `new_password` |
+| `auth.changePassword` | 是 | `mode`（`old_password` / `email_code`）, `old_password`?, `email_code`?, `new_password` |
+| `auth.logout` | 是 | `{}`（用旧 token 调用） |
+
+`auth.login` 实测（错误密码）：
+
+```json
+{"results":[{"id":1,"ok":false,"err":"INVALID_CREDENTIALS"}]}
+```
+
+登录成功返回（客户端 `saveLogin` 读取）：
+
+```json
+{
+  "access_token": "…", "refresh_token": "…",
+  "uid": 10001, "user_id": 10001, "ncuid": "…",
+  "username": "alice", "display_name": "爱丽丝", "email": "a@b.c",
+  "user_title": "", "avatar_url": "…", "cover_url": "…", "signature": "…",
+  "coin_balance": 0, "reputation_score": 0, "pts": 128,
+  "token_exp_sec": 604800
+}
+```
+
+`auth.recoverAccount` 返回 `username` / `uid_code` / `nickname`（用于找回后提示）。
+
+### 6.2 用户
+
+| 方法 | 需登录 | 参数 | 返回（客户端解析） |
+|---|---|---|---|
+| `users.me` | 是 | `{}` | 同登录的用户对象 |
+| `users.profile` | 是 | `user_id` 或 `q`（用户名/旧号） | `{user:{…}}` |
+| `users.find` | 是 | `q` | `{users:[…]}`，客户端取 `user` |
+| `users.updateProfile` | 是 | `nickname`, `avatar_url`, `bio` | 更新后的用户 |
+| `users.bindEmail` | 是 | `email`, `email_code` | `{email}` |
+
+### 6.3 好友
+
+| 方法 | 需登录 | 参数 |
+|---|---|---|
+| `friends.list` | 是 | `{}` → `{friends:[…]}` |
+| `friends.request` | 是 | `to_user_id`, `message`? |
+| `friends.requests` | 是 | `{}` → `{requests:[…]}` |
+| `friends.respond` | 是 | `request_id`, `accept`(bool) |
+| `friends.delete` | 是 | `friend_user_id` |
+| `friends.remark` | 是 | `friend_user_id`, `remark` |
+
+好友对象（客户端 `FriendItem`）：`uid`、`uid_code`、`username`、`nickname`、`avatar_url`、`remark`、`online`、`signature`。
+
+### 6.4 会话与群
+
+| 方法 | 需登录 | 参数 |
+|---|---|---|
+| `dialogs.get` | 是 | `since_ms`, `limit`（默认 200） |
+| `chats.openDirect` | 是 | `peer_user_id` → `{chat:{…}}` |
+| `chats.getInfo` | 是 | `chat_id` |
+| `chats.createGroup` | 是 | `title`, `member_ids:[uid]` |
+| `chats.join` | 是 | `chat_id` |
+| `chats.leave` | 是 | `chat_id` |
+| `chats.kick` | 是 | `chat_id`, `user_id` |
+| `chats.invite` | 是 | `chat_id`, `user_ids:[uid]` |
+| `chats.dissolve` | 是 | `chat_id` |
+| `chats.transferOwner` | 是 | `chat_id`, `new_owner_id` |
+| `chats.updateGroup` | 是 | `chat_id`, `title`, `avatar_media_id`, `avatar_url`, `announcement`, `announcement_mode`, `global_mute` |
+| `chats.updateMember` | 是 | `chat_id`, `user_id`, `role`, `group_nick` |
+
+会话项（客户端 `ConversationItem` / `dialogs.get` 的 items）：
+
+```json
+{"chat_id":10086,"type":1,"title":"产品群","avatar_url":"…",
+ "last_preview":"今晚八点","activity_ms":1795867517824,
+ "unread":3,"mentions":1,"pinned":false,"top_seq":998,
+ "peer_user_id":10001,"member_count":12,"role":2,
+ "announcement":"…","announcement_mode":1,"global_mute":false,"is_official":false}
+```
+
+`type`：1 私聊 / 2 群聊。`role`：0 成员 / 1 管理员 / 2 群主。
+
+### 6.5 消息
+
+| 方法 | 需登录 | 参数 |
+|---|---|---|
+| `messages.send` | 是 | `chat_id`, `random_id`, `type`, `body`, `media_id`?, `mentions:[uid]`?, `forward_media_ids:[id]`?, `extra:{duration_ms}`? |
+| `messages.getHistory` | 是 | `chat_id`, `anchor_seq`?, `dir`(`before`/`after`), `limit`(默认 30) |
+| `messages.read` | 是 | `chat_id`, `max_seq` |
+| `messages.delete` | 是 | `chat_id`, `seq` |
+| `messages.search` | 是 | `chat_id`, `keyword`, `before_seq`, `limit` |
+| `messages.listFiles` | 是 | `chat_id`, `before_seq`, `limit` |
+
+`type` 取值（客户端映射）：
+
+| 值 | 类型 |
+|---|---|
+| 1 | text |
+| 2 | image |
+| 3 | voice |
+| 4 | resource（文件 / 任意资源） |
+| 5 | red_packet |
+| 6 | system |
+
+消息对象（`messages.getHistory` 的 items、WS 的 `message`）：
+
+```json
+{"chat_id":10086,"seq":998,"sender_id":10001,"type":1,
+ "body":"你好","media_id":0,"deleted":false,
+ "ext":{"burn_after":0,"file_expires_at":0,"extra":{"duration_ms":3200}},
+ "sender":{"uid_code":"…","nickname":"爱丽丝","title":"","avatar_url":"…"}}
+```
+
+`seq` 全局单调递增，客户端用 `chat_id:seq` 作为本地主键。语音消息的 `body` 是一段 JSON，`voice_text` 是转写结果。
+
+### 6.6 媒体
+
+| 方法 | 需登录 | 参数 | 返回 |
+|---|---|---|---|
+| `media.check` | 是 | `md5`, `sha256`, `size` | 已存在则直接给 `media_id` |
+| `media.uploadInit` | 是 | `md5`, `sha256`, `size`, `mime`, `filename`, `accept_put` | `{upload_id, …}` |
+| `media.uploadChunk` | 是 | `upload_id`, `offset`, `data_b64` | 已收字节数 |
+| `media.uploadComplete` | 是 | `upload_id`（或 `media_id`） | `{media_id}` |
+| `media.getUrls` | 是 | `chat_id`, `items:[{media_id, kind}]` | `{urls:[{url, fallback_url, expires_at}]}` |
+
+客户端内部用 `ocmedia://{chat_id}/{media_id}/{kind}` 引用媒体，`kind` ∈ `orig` / `thumb` / `voice`。真正取图前调 `media.getUrls` 换签名地址，缓存 9 分钟（`expires_at - 60s`），失败时依次尝试 `url`、`fallback_url`。
+
+### 6.7 朋友圈 / 表情 / 同步
+
+| 方法 | 需登录 | 参数 |
+|---|---|---|
+| `moments.feed` | 是 | `before_id`, `limit`(20) |
+| `moments.user` | 是 | `user_id`, `before_id`, `limit` |
+| `moments.create` | 是 | `body`, `media_ids:[id]`? |
+| `moments.like` | 是 | `moment_id` |
+| `moments.comment` | 是 | `moment_id`, `body` |
+| `moments.delete` | 是 | `moment_id` |
+| `emoji.plaza` | 是 | `q`（空串为全部） |
+| `emoji.publish` | 是 | `media_id` |
+| `sync.getState` | 是 | `{}` → `{pts, …}` |
+| `sync.getDifference` | 是 | `pts`, `limit`(200) → 增量事件；`too_long=true` 时带 `server_pts` 要求全量重拉 |
+| `sys.getServerKeys` | 否 | `{}` → `{keys:[…]}` |
+
+### 6.8 首屏同步（一次批量）
+
+客户端首次登录/冷启动固定发这一批：
+
+```json
+{"token":"…","calls":[
+ {"id":1,"m":"users.me","p":{}},
+ {"id":2,"m":"sync.getState","p":{}},
+ {"id":3,"m":"dialogs.get","p":{"since_ms":0,"limit":200}},
+ {"id":4,"m":"friends.list","p":{}},
+ {"id":5,"m":"sys.getServerKeys","p":{}},
+ {"id":6,"m":"sync.getDifference","p":{"pts":0,"limit":200}}
+]}
+```
+
+`pts` 是全局事件游标：每次 `upd` 或 `sync.getDifference` 后更新，下次带上增量拉取。
+
+---
+
+## 7. 鉴权与令牌
+
+* 只认 `access_token`，放在 RPC 请求体的 `token` 字段；WS 的 `hello` 也用它。
+* 客户端把 token 与过期时间存 SharedPreferences（`oldchat_auth`），`token_exp_sec` 用于判断是否需要刷新。
+* 收到 `UNAUTHORIZED`（HTTP 401 或 `results[].err`）时客户端会：停 WS、停保活服务、清内存状态、删本地账号、清 Noise 会话、清本地缓存。
+* 反编译里没有找到独立的 refresh 接口，`refresh_token` 只被保存；实际失效后走重新登录。
+
+---
+
+## 8. 崩溃上报
+
+```
+POST /v3/crash/report
+Content-Type: application/json; charset=UTF-8
+```
+
+明文 JSON（不加密），字段来自 `CrashReporter.Report`：
+
+```json
+{"occurred_at":1795867517824,"app_version":"1.0.23-dev","version_code":10023,
+ "android_sdk":26,"android_release":"8.0.0","device_brand":"Xiaomi","device_model":"MI 6",
+ "thread":"main","server_host":"http://39.106.204.155","uid":"10001","username":"alice",
+ "stacktrace":"java.lang.RuntimeException: …"}
+```
+
+`stacktrace` 会被截断到 48 KB。服务端 4xx 视为拒绝，客户端会保留文件下次再报。
+
+---
+
+## 9. 复现：一次完整握手 + RPC（Python）
+
+```python
+import hashlib, hmac, json, struct, urllib.request
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+BASE = "http://39.106.204.155"
+PROLOGUE = b"ocnext-v3"
+PROTOCOL = b"Noise_NK_25519_ChaChaPoly_SHA256"
+
+def hkdf2(salt, ikm):
+    prk = hmac.new(salt, ikm, hashlib.sha256).digest()
+    o1 = hmac.new(prk, b"\x01", hashlib.sha256).digest()
+    o2 = hmac.new(prk, o1 + b"\x02", hashlib.sha256).digest()
+    return o1, o2
+
+def mix(h, d): return hashlib.sha256(h + d).digest()
+def nonce(c): return b"\0\0\0\0" + struct.pack("<Q", c)
+def header(t, kid, sid, c):
+    return b"\x01" + bytes([(t << 6) | kid]) + sid.ljust(16, b"\0")[:16] + struct.pack(">Q", c)
+
+keys = json.load(urllib.request.urlopen(BASE + "/v3/keys"))["keys"][0]
+kid, spub = keys["key_id"], bytes.fromhex(keys["public_hex"])
+
+h = PROTOCOL.ljust(32, b"\0"); ck = h
+h = mix(h, PROLOGUE); h = mix(h, spub)
+e = X25519PrivateKey.generate(); epub = e.public_key().public_bytes_raw()
+h = mix(h, epub)
+ck, key = hkdf2(ck, e.exchange(X25519PublicKey.from_public_bytes(spub)))
+ct = ChaCha20Poly1305(key).encrypt(nonce(0), b'{"client":"ocnext-android"}', h)
+h = mix(h, ct)
+req = urllib.request.Request(BASE + "/v3/rpc", data=header(1, kid, b"", 0) + epub + ct,
+                             headers={"Content-Type": "application/octet-stream"})
+resp = urllib.request.urlopen(req).read()
+
+sid, body = resp[2:18], resp[26:]
+h = mix(h, body[:32])
+ck, key = hkdf2(ck, e.exchange(X25519PublicKey.from_public_bytes(body[:32])))
+print(ChaCha20Poly1305(key).decrypt(nonce(0), body[32:], h))      # ticket / expires_at
+h = mix(h, body[32:])
+c2s, s2c = hkdf2(ck, b"")
+
+c = 1
+hd = header(0, kid, sid, c)
+payload = json.dumps({"calls": [{"id": 1, "m": "sys.getServerKeys", "p": {}}]}, separators=(",", ":")).encode()
+out = urllib.request.urlopen(urllib.request.Request(
+    BASE + "/v3/rpc", data=hd + ChaCha20Poly1305(c2s).encrypt(nonce(c), payload, hd),
+    headers={"Content-Type": "application/octet-stream"})).read()
+rc = struct.unpack(">Q", out[18:26])[0]
+print(ChaCha20Poly1305(s2c).decrypt(nonce(rc), out[26:], out[:26]))
+```
+
+实测输出：`{"results":[{"id":1,"ok":true,"r":{"keys":[…]}}]}`。
+
+---
+
+## 10. 与官方客户端的差异点 / 坑
+
+1. **UA 不校验**：HTTP 与 WS 都不看 `User-Agent`，iOS 端直接用系统默认即可。
+2. **明文 HTTP**：`base_url` 是 `http://`，iOS 需要 `NSAllowsArbitraryLoads`。
+3. **counter 必须单调递增**：服务端会检测重放（`REPLAY_DETECTED`）。新会话从 `((now_ms × 1000) & 0xFFFFFFFFFFFF) << 16` 起跳，不要从 0 开始。
+4. **一个会话绑定一个 host**：换 base_url 必须清空 Noise 会话，否则 `session id mismatch`。
+5. **批量上限**：客户端自己按 1 条（普通调用）和 6 条（首屏）发，未见服务端限制；`media.uploadChunk` 是每块一次 RPC，base64 膨胀 4/3。
+6. **限流**：429 的响应体是纯文本 `FLOOD_WAIT_n`，不是 JSON；解密流程里读不到它，只能在 HTTP 层判断。
+7. **WS 帧上限 4 MB**，文本帧会被丢弃，必须发二进制。
+8. **`auth.login` 的 `client_version`** 官方客户端硬编码为 `"1.0.0-ocnext"`，与 APK 版本号无关。
+
+---
+
+*文档由 APK 反编译（androguard/DAD）+ 线上接口实测整理；协议帧与握手已用 Python 复现验证。*

@@ -8,4 +8,4 @@
 - 功能：登录 / 注册、会话列表、聊天（文本）、实时收发、通讯录、私聊直开、资料与设置
 - 构建：GitHub Actions 上 `xcrun swiftc` 直编 + 手工组 app bundle，产出未签名 ipa
 
-协议细节见仓库外的 `旧聊-Next-API.md`。
+协议细节见 `docs/API.md`。
