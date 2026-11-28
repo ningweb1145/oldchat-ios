@@ -459,7 +459,9 @@ struct M3Field: View {
     }
 }
 
-/// 头像：M3 用圆形；在线点右下角
+/// 头像：M3 用圆形；在线点右下角。
+/// 头像地址是 ocmedia:// 引用时，先在本地换成签名地址再加载；
+/// 加载失败自动退回首字母，不会留一块空白。
 struct Avatar: View {
     let title: String
     let tint: Color
@@ -467,19 +469,23 @@ struct Avatar: View {
     var url: String = ""
     var online: Bool = false
 
+    @State private var image: UIImage?
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
                 Circle().fill(LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.62)],
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-                if url.isEmpty {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size, height: size)
+                        .clipShape(Circle())
+                } else {
                     Text(title.isEmpty ? "?" : String(title.prefix(1)))
                         .font(.system(size: size * 0.4, weight: .semibold))
                         .foregroundColor(.white)
-                } else {
-                    WebImage(url: url)
-                        .frame(width: size, height: size)
-                        .clipShape(Circle())
                 }
             }
             .frame(width: size, height: size)
@@ -489,6 +495,20 @@ struct Avatar: View {
                     .frame(width: size * 0.24, height: size * 0.24)
                     .overlay(Circle().stroke(Color.white, lineWidth: 1.6))
                     .offset(x: 1, y: 1)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: url) { _ in load() }
+    }
+
+    private func load() {
+        guard !url.isEmpty else { image = nil; return }
+        if let hit = ImageCache.shared.cached(url) { image = hit; return }
+        let target = url
+        Task {
+            let img = await ImageCache.shared.load(target)
+            await MainActor.run {
+                if self.url == target { self.image = img }
             }
         }
     }
