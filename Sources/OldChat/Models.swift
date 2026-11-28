@@ -20,12 +20,12 @@ struct UserProfile {
 
     static func from(_ raw: [String: Any]) -> UserProfile {
         var u = UserProfile()
-        u.uid = (raw["uid"] as? NSNumber)?.intValue ?? (raw["user_id"] as? NSNumber)?.intValue ?? 0
-        u.username = raw["username"] as? String ?? ""
-        u.nickname = raw["display_name"] as? String ?? (raw["nickname"] as? String ?? "")
-        u.avatar = raw["avatar_url"] as? String ?? ""
-        u.signature = raw["signature"] as? String ?? (raw["bio"] as? String ?? "")
-        u.email = raw["email"] as? String ?? ""
+        u.uid = raw.firstInt("uid", "user_id", "id")
+        u.username = raw.firstString("username")
+        u.nickname = raw.firstString("display_name", "nickname", "name")
+        u.avatar = raw.firstString("avatar_url", "avatar")
+        u.signature = raw.firstString("signature", "bio")
+        u.email = raw.firstString("email", "bound_email")
         return u
     }
 }
@@ -50,21 +50,25 @@ struct Dialog: Identifiable, Equatable {
     var tint: Color { Palette.forID(chatID) }
 
     static func from(_ raw: [String: Any]) -> Dialog? {
-        let cid = (raw["chat_id"] as? NSNumber)?.intValue ?? 0
+        let cid = raw.firstInt("chat_id", "id")
         guard cid > 0 else { return nil }
-        let ms = (raw["activity_ms"] as? NSNumber)?.doubleValue ?? 0
+        let ms = jsonDouble(raw["activity_ms"]) ?? jsonDouble(raw["last_msg_at"]) ?? 0
+        let kind = raw.firstInt("type", "chat_type")
         return Dialog(chatID: cid,
-                      type: (raw["type"] as? NSNumber)?.intValue ?? 1,
-                      title: raw["title"] as? String ?? "会话 \(cid)",
-                      avatar: raw["avatar_url"] as? String ?? "",
-                      preview: sanitize(raw["last_preview"] as? String ?? ""),
-                      activity: Date(timeIntervalSince1970: ms / 1000),
-                      unread: (raw["unread"] as? NSNumber)?.intValue ?? 0,
-                      mentions: (raw["mentions"] as? NSNumber)?.intValue ?? 0,
-                      pinned: raw["pinned"] as? Bool ?? false,
-                      topSeq: (raw["top_seq"] as? NSNumber)?.intValue ?? 0,
-                      peerID: (raw["peer_user_id"] as? NSNumber)?.intValue ?? 0,
-                      memberCount: (raw["member_count"] as? NSNumber)?.intValue ?? 0)
+                      type: kind == 0 ? 1 : kind,
+                      title: {
+                          let t = raw.firstString("title", "name")
+                          return t.isEmpty ? "会话 \(cid)" : t
+                      }(),
+                      avatar: raw.firstString("avatar_url", "avatar"),
+                      preview: sanitize(raw.firstString("last_preview", "preview")),
+                      activity: Date(timeIntervalSince1970: ms > 1_000_000_000_000 ? ms / 1000 : ms),
+                      unread: raw.i("unread"),
+                      mentions: raw.i("mentions"),
+                      pinned: raw.b("pinned"),
+                      topSeq: raw.firstInt("top_seq", "max_seq"),
+                      peerID: raw.firstInt("peer_user_id", "peer_id"),
+                      memberCount: raw.firstInt("member_count", "members"))
     }
 
     private static func sanitize(_ s: String) -> String {
@@ -86,14 +90,14 @@ struct Friend: Identifiable, Equatable {
     var tint: Color { Palette.forID(uid) }
 
     static func from(_ raw: [String: Any]) -> Friend? {
-        let uid = (raw["uid"] as? NSNumber)?.intValue ?? (raw["user_id"] as? NSNumber)?.intValue ?? 0
+        let uid = raw.firstInt("uid", "user_id", "id")
         guard uid > 0 else { return nil }
         return Friend(uid: uid,
-                      username: raw["username"] as? String ?? "",
-                      nickname: raw["nickname"] as? String ?? "",
-                      remark: raw["remark"] as? String ?? "",
-                      avatar: raw["avatar_url"] as? String ?? "",
-                      online: raw["online"] as? Bool ?? false)
+                      username: raw.firstString("username"),
+                      nickname: raw.firstString("nickname", "display_name", "name"),
+                      remark: raw.firstString("remark", "alias"),
+                      avatar: raw.firstString("avatar_url", "avatar"),
+                      online: raw.b("online"))
     }
 }
 
@@ -156,28 +160,28 @@ struct Message: Identifiable, Equatable {
     }
 
     static func from(_ raw: [String: Any], chatID: Int, myUID: Int, type chatType: String) -> Message? {
-        let seq = (raw["seq"] as? NSNumber)?.intValue ?? 0
+        let seq = raw.firstInt("seq", "message_id", "id")
         guard seq > 0 else { return nil }
-        let cid = (raw["chat_id"] as? NSNumber)?.intValue ?? chatID
-        let sender = (raw["sender"] as? [String: Any]) ?? [:]
-        let senderID = (raw["sender_id"] as? NSNumber)?.intValue
-            ?? (sender["uid"] as? NSNumber)?.intValue ?? 0
-        let created = (raw["created_at"] as? NSNumber)?.doubleValue
-            ?? (raw["ts"] as? NSNumber)?.doubleValue ?? 0
-        let ext = raw["ext"] as? [String: Any] ?? [:]
-        let extra = ext["extra"] as? [String: Any] ?? [:]
+        let cid = raw.firstInt("chat_id") == 0 ? chatID : raw.firstInt("chat_id")
+        let sender = raw.o("sender") ?? [:]
+        let senderID = raw.firstInt("sender_id") == 0
+            ? sender.firstInt("uid", "user_id", "id")
+            : raw.firstInt("sender_id")
+        let created = jsonDouble(raw["created_at"]) ?? jsonDouble(raw["ts"]) ?? 0
+        let ext = raw.o("ext") ?? [:]
+        let extra = ext.o("extra") ?? [:]
         return Message(chatID: cid,
                        seq: seq,
                        senderID: senderID,
-                       senderName: sender["nickname"] as? String ?? sender["username"] as? String ?? "",
-                       senderAvatar: sender["avatar_url"] as? String ?? "",
-                       type: (raw["type"] as? NSNumber)?.intValue ?? 1,
-                       body: raw["body"] as? String ?? "",
-                       mediaID: (raw["media_id"] as? NSNumber)?.intValue ?? 0,
-                       deleted: raw["deleted"] as? Bool ?? false,
+                       senderName: sender.firstString("nickname", "display_name", "username", "name"),
+                       senderAvatar: sender.firstString("avatar_url", "avatar"),
+                       type: raw.i("type") == 0 ? 1 : raw.i("type"),
+                       body: raw.firstString("body", "text"),
+                       mediaID: raw.firstInt("media_id", "media"),
+                       deleted: raw.b("deleted"),
                        mine: senderID == myUID && myUID > 0,
-                       createdAt: Date(timeIntervalSince1970: created > 0 ? created / 1000 : Date().timeIntervalSince1970),
-                       durationMS: (extra["duration_ms"] as? NSNumber)?.intValue ?? 0)
+                       createdAt: Date(timeIntervalSince1970: created > 0 ? (created > 1_000_000_000_000 ? created / 1000 : created) : Date().timeIntervalSince1970),
+                       durationMS: extra.firstInt("duration_ms"))
     }
 }
 

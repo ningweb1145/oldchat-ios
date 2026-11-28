@@ -101,6 +101,12 @@ enum Prefs {
         set { d.set(newValue, forKey: "oc.signature") }
     }
 
+    /// 注册时绑定的邮箱，服务端从 1.0.28 起强制要求
+    static var email: String {
+        get { d.string(forKey: "oc.email") ?? "" }
+        set { d.set(newValue, forKey: "oc.email") }
+    }
+
     static var pts: Int {
         get { d.integer(forKey: "oc.pts") }
         set { d.set(newValue, forKey: "oc.pts") }
@@ -116,7 +122,7 @@ enum Prefs {
 
     static func clearAccount() {
         ["oc.token", "oc.refresh", "oc.uid", "oc.username", "oc.nickname",
-         "oc.avatar", "oc.signature", "oc.pts", "oc.coins"].forEach { d.removeObject(forKey: $0) }
+         "oc.avatar", "oc.signature", "oc.email", "oc.pts", "oc.coins"].forEach { d.removeObject(forKey: $0) }
     }
 
     // MARK: - 公钥缓存（bootstrap 拿不到 keys 时的兜底）

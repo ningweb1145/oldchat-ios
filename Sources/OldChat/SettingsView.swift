@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var showServer = false
+    @State private var showDiagnose = false
     @State private var confirmClear = false
 
     private var version: String {
@@ -40,6 +41,19 @@ struct SettingsView: View {
                         Spacer()
                         Text("Noise NK · ChaCha20")
                             .foregroundColor(.secondary)
+                    }
+                    Button {
+                        showDiagnose = true
+                    } label: {
+                        HStack {
+                            Text("接口自检")
+                            Spacer()
+                            Text("五步定位")
+                                .foregroundColor(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
                     }
                 }
 
@@ -94,7 +108,7 @@ struct SettingsView: View {
                         Spacer()
                         Text("iOS 14.0").foregroundColor(.secondary)
                     }
-                    Text("这是按 1.0.23-dev 的协议实现的原生 iOS 客户端，与 Android 端共用同一套服务端；界面为独立实现。")
+                    Text("这是按 1.0.28-dev 的协议实现的原生 iOS 客户端，与 Android 端共用同一套服务端；界面为独立实现。")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 }
@@ -103,6 +117,9 @@ struct SettingsView: View {
             .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
             .sheet(isPresented: $showServer) {
                 ServerView().environmentObject(store)
+            }
+            .sheet(isPresented: $showDiagnose) {
+                DiagnoseView()
             }
             .alert(isPresented: $confirmClear) {
                 Alert(title: Text("清除本地聊天缓存？"),

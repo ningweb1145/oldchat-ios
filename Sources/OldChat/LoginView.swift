@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct LoginView: View {
     @EnvironmentObject private var store: Store
@@ -7,8 +8,14 @@ struct LoginView: View {
     @State private var username = Prefs.username
     @State private var password = ""
     @State private var nickname = ""
+    @State private var email = ""
+    @State private var code = ""
     @State private var register = false
     @State private var showServer = false
+    @State private var sending = false
+    @State private var cooldown = 0
+
+    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ScrollView {
@@ -24,6 +31,11 @@ struct LoginView: View {
                     if register {
                         divider
                         field(icon: "textformat", placeholder: "昵称（可留空）", text: $nickname, secure: false)
+                        divider
+                        field(icon: "envelope", placeholder: "邮箱（QQ / 163 / 126 / Outlook / Gmail）",
+                              text: $email, secure: false, keyboard: .emailAddress)
+                        divider
+                        codeRow
                     }
                 }
                 .cardStyle(scheme)
@@ -31,7 +43,9 @@ struct LoginView: View {
 
                 Button {
                     store.login(username: username, password: password,
-                                register: register, nickname: nickname)
+                                register: register, nickname: nickname,
+                                email: email.trimmingCharacters(in: .whitespaces),
+                                emailCode: code.trimmingCharacters(in: .whitespaces))
                 } label: {
                     HStack {
                         if store.loading { ProgressView().progressViewStyle(.circular).foregroundColor(.white) }
@@ -65,6 +79,53 @@ struct LoginView: View {
             ServerView()
                 .environmentObject(store)
         }
+        .onReceive(ticker) { _ in
+            if cooldown > 0 { cooldown -= 1 }
+        }
+    }
+
+    /// 验证码一行：左边输入框，右边发送按钮（带 60 秒冷却）
+    private var codeRow: some View {
+        HStack(spacing: 6) {
+            field(icon: "number", placeholder: "邮箱验证码", text: $code, secure: false, keyboard: .numberPad)
+            Button {
+                sendCode()
+            } label: {
+                Text(sending ? "发送中" : (cooldown > 0 ? "\(cooldown)s" : "发送验证码"))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(cooldown > 0 ? Theme.sub(scheme) : Theme.accent)
+                    .frame(width: 76, height: 30)
+                    .background(Theme.surface2(scheme))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(PressStyle())
+            .disabled(sending || cooldown > 0)
+            .padding(.trailing, 12)
+        }
+    }
+
+    private func sendCode() {
+        let mail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard mail.contains("@"), mail.contains(".") else {
+            store.show("先填一个能收信的邮箱")
+            return
+        }
+        sending = true
+        Task {
+            do {
+                try await Api.sendEmailCode(email: mail)
+                await MainActor.run {
+                    sending = false
+                    cooldown = 60
+                    store.show("验证码已发出，去邮箱查收")
+                }
+            } catch {
+                await MainActor.run {
+                    sending = false
+                    store.show(error.localizedDescription)
+                }
+            }
+        }
     }
 
     private var brand: some View {
@@ -92,7 +153,8 @@ struct LoginView: View {
         Rectangle().fill(Theme.line(scheme)).frame(height: 1).padding(.leading, 46)
     }
 
-    private func field(icon: String, placeholder: String, text: Binding<String>, secure: Bool) -> some View {
+    private func field(icon: String, placeholder: String, text: Binding<String>, secure: Bool,
+                       keyboard: UIKeyboardType = .default) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 14))
@@ -104,6 +166,7 @@ struct LoginView: View {
             } else {
                 TextField(placeholder, text: text)
                     .font(.system(size: 15))
+                    .keyboardType(keyboard)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
             }

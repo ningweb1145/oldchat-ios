@@ -47,7 +47,8 @@ final class Store: ObservableObject {
 
     // MARK: - 登录
 
-    func login(username: String, password: String, register: Bool, nickname: String) {
+    func login(username: String, password: String, register: Bool, nickname: String,
+               email: String = "", emailCode: String = "") {
         guard !username.isEmpty, !password.isEmpty else {
             show("用户名和密码都要填")
             return
@@ -56,7 +57,8 @@ final class Store: ObservableObject {
         Task {
             do {
                 let profile = register
-                    ? try await Api.register(username: username, password: password, nickname: nickname)
+                    ? try await Api.register(username: username, password: password, nickname: nickname,
+                                             email: email, emailCode: emailCode)
                     : try await Api.login(username: username, password: password)
                 await MainActor.run {
                     self.me = profile
@@ -210,11 +212,11 @@ final class Store: ObservableObject {
             Task { await refreshAll() }
 
         case "msg":
-            guard let chatID = (event["chat_id"] as? NSNumber)?.intValue,
+            guard let chatID = jsonInt(event["chat_id"]).flatMap({ $0 > 0 ? $0 : nil }),
                   var raw = event["message"] as? [String: Any] else { return }
             if raw["chat_id"] == nil { raw["chat_id"] = chatID }
             var sender = event["sender"] as? [String: Any]
-            if sender == nil, let sid = (raw["sender_id"] as? NSNumber)?.intValue {
+            if sender == nil, let sid = jsonInt(raw["sender_id"]), sid > 0 {
                 sender = friends.first(where: { $0.uid == sid }).map {
                     ["uid": $0.uid, "nickname": $0.nickname, "username": $0.username, "avatar_url": $0.avatar]
                 }
@@ -226,8 +228,8 @@ final class Store: ObservableObject {
             bumpDialog(chatID: chatID, preview: (raw["body"] as? String) ?? "")
 
         case "msg_delete":
-            guard let chatID = (event["chat_id"] as? NSNumber)?.intValue,
-                  let seq = (event["seq"] as? NSNumber)?.intValue else { return }
+            guard let chatID = jsonInt(event["chat_id"]),
+                  let seq = jsonInt(event["seq"]) else { return }
             if var list = messages[chatID], let idx = list.firstIndex(where: { $0.seq == seq }) {
                 list[idx].deleted = true
                 list[idx].body = ""
@@ -235,7 +237,7 @@ final class Store: ObservableObject {
             }
 
         case "upd":
-            if let pts = (event["pts"] as? NSNumber)?.intValue { Prefs.pts = pts }
+            if let pts = jsonInt(event["pts"]) { Prefs.pts = pts }
             Task { await loadDialogs() }
 
         case "error":

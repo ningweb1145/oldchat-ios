@@ -11,11 +11,18 @@ enum Api {
 
     // MARK: - 认证
 
+    /// 服务端从 1.0.28 起按客户端上报的机型、系统版本记录登录设备
+    private static func deviceInfo() async -> (String, String) {
+        await MainActor.run { () -> (String, String) in
+            var model = UIDevice.current.model
+            if model.isEmpty { model = "iPhone" }
+            return (model, "iOS \(UIDevice.current.systemVersion)")
+        }
+    }
+
     @discardableResult
     static func login(username: String, password: String) async throws -> UserProfile {
-        let device = await MainActor.run { () -> (String, String) in
-            (UIDevice.current.model, "iOS \(UIDevice.current.systemVersion)")
-        }
+        let device = await deviceInfo()
         let params: [String: Any] = [
             "username": username,
             "password": password,
@@ -27,27 +34,57 @@ enum Api {
         return try save(r)
     }
 
+    /// 1.0.28 起注册强制校验邮箱，`EMAIL_REQUIRED` / `EMAIL_DOMAIN_NOT_ALLOWED`
+    /// 都是服务端直接拒绝，所以邮箱和验证码必须一起带上
     @discardableResult
-    static func register(username: String, password: String, nickname: String) async throws -> UserProfile {
-        var params: [String: Any] = ["username": username, "password": password]
+    static func register(username: String, password: String, nickname: String,
+                         email: String, emailCode: String) async throws -> UserProfile {
+        let device = await deviceInfo()
+        var params: [String: Any] = [
+            "username": username,
+            "password": password,
+            "model": device.0,
+            "os_version": device.1,
+            "client_version": "1.0.0-ocnext",
+        ]
         if !nickname.isEmpty { params["nickname"] = nickname }
+        if !email.isEmpty { params["email"] = email }
+        if !emailCode.isEmpty { params["email_code"] = emailCode }
+
         let r = try await Rpc.shared.call("auth.register", params)
         return try save(r)
     }
 
+    /// 注册 / 找回密码用的邮箱验证码
+    static func sendEmailCode(email: String, purpose: String = "register") async throws {
+        _ = try await Rpc.shared.call("auth.sendEmailCode", ["email": email, "purpose": purpose])
+    }
+
     private static func save(_ r: [String: Any]) throws -> UserProfile {
-        let profile = UserProfile.from(r)
-        let access = r["access_token"] as? String ?? ""
-        guard !access.isEmpty else { throw RpcError.malformed }
+        // 服务端把用户对象包在 user 里、令牌叫 token 或 access_token，两种都见过
+        let body = r.o("user") ?? r
+        let profile = UserProfile.from(body)
+
+        var access = r.firstString("access_token", "token")
+        if access.isEmpty { access = body.firstString("access_token", "token") }
+        guard !access.isEmpty else {
+            let keys = r.keys.sorted().joined(separator: ", ")
+            throw RpcError.malformed("响应里没有令牌字段（收到：\(keys.isEmpty ? "空对象" : keys)）")
+        }
+
         Prefs.token = access
-        Prefs.refreshToken = r["refresh_token"] as? String ?? ""
+        Prefs.refreshToken = r.firstString("refresh_token")
+        if Prefs.refreshToken.isEmpty { Prefs.refreshToken = body.firstString("refresh_token") }
         Prefs.uid = profile.uid
         Prefs.username = profile.username
         Prefs.nickname = profile.nickname
         Prefs.avatar = profile.avatar
         Prefs.signature = profile.signature
-        if let pts = (r["pts"] as? NSNumber)?.intValue { Prefs.pts = pts }
-        if let coins = (r["coin_balance"] as? NSNumber)?.intValue { Prefs.coins = coins }
+        Prefs.email = profile.email
+        let pts = r.firstInt("pts", "points")
+        if pts > 0 { Prefs.pts = pts }
+        let coins = r.firstInt("coins", "coin_balance")
+        if coins > 0 { Prefs.coins = coins }
         return profile
     }
 
@@ -61,13 +98,13 @@ enum Api {
     static func me() async throws -> UserProfile {
         let r = try await Rpc.shared.call("users.me", [:], token: token())
         // 有的版本直接返回用户对象，有的包一层 user
-        let body = (r["user"] as? [String: Any]) ?? r
+        let body = r.o("user") ?? r
         return UserProfile.from(body)
     }
 
     static func user(uid: Int) async throws -> UserProfile {
         let r = try await Rpc.shared.call("users.profile", ["user_id": uid], token: token())
-        return UserProfile.from((r["user"] as? [String: Any]) ?? r)
+        return UserProfile.from(r.o("user") ?? r)
     }
 
     // MARK: - 会话 / 好友
@@ -100,15 +137,16 @@ enum Api {
         let users = (r["users"] as? [[String: Any]]) ?? []
         var names: [Int: [String: Any]] = [:]
         for u in users {
-            if let id = (u["user_id"] as? NSNumber)?.intValue ?? (u["uid"] as? NSNumber)?.intValue { names[id] = u }
+            let id = u.firstInt("user_id", "uid")
+            if id > 0 { names[id] = u }
         }
         let list = (r["messages"] as? [[String: Any]]) ?? (r["items"] as? [[String: Any]]) ?? []
         let myUID = Prefs.uid
         var out: [Message] = []
         for raw in list {
             var item = raw
-            if let senderID = (item["sender_id"] as? NSNumber)?.intValue,
-               let profile = names[senderID], item["sender"] == nil {
+            let senderID = item.firstInt("sender_id")
+            if senderID > 0, let profile = names[senderID], item["sender"] == nil {
                 item["sender"] = profile
             }
             if let m = Message.from(item, chatID: chatID, myUID: myUID, type: "group") {
@@ -128,7 +166,7 @@ enum Api {
             "body": text,
         ]
         let r = try await Rpc.shared.call("messages.send", params, token: token())
-        let raw = (r["message"] as? [String: Any]) ?? r
+        let raw = r.o("message") ?? r
         return Message.from(raw, chatID: chatID, myUID: Prefs.uid, type: "group")
     }
 
@@ -157,11 +195,17 @@ enum Api {
         var friends: [Friend] = []
 
         for item in results {
-            guard (item["ok"] as? Bool) == true, let r = item["r"] as? [String: Any] else { continue }
-            let id = (item["id"] as? NSNumber)?.intValue ?? 0
+            // ok 可能是 true，也可能是 1 / "true"，只认 Bool 会让整批结果全被丢掉
+            guard jsonBool(item["ok"]) == true else { continue }
+            let r: [String: Any] = {
+                if let obj = item["r"] as? [String: Any] { return obj }
+                if let list = item["r"] as? [Any] { return ["items": list] }
+                return [:]
+            }()
+            let id = jsonInt(item["id"]) ?? 0
             switch id {
             case 1:
-                profile = UserProfile.from((r["user"] as? [String: Any]) ?? r)
+                profile = UserProfile.from(r.o("user") ?? r)
             case 2:
                 let list = (r["dialogs"] as? [[String: Any]]) ?? (r["items"] as? [[String: Any]]) ?? []
                 dialogs = list.compactMap { Dialog.from($0) }
@@ -169,7 +213,8 @@ enum Api {
                 let list = (r["friends"] as? [[String: Any]]) ?? (r["items"] as? [[String: Any]]) ?? []
                 friends = list.compactMap { Friend.from($0) }
             case 4:
-                if let pts = (r["pts"] as? NSNumber)?.intValue { Prefs.pts = pts }
+                let pts = r.firstInt("pts")
+                if pts > 0 { Prefs.pts = pts }
             default:
                 break
             }

@@ -6,7 +6,7 @@ enum RpcError: LocalizedError {
     case http(Int, String)
     case flood(Int)
     case unauthorized
-    case malformed
+    case malformed(String)
     case notReady
 
     var errorDescription: String? {
@@ -23,8 +23,8 @@ enum RpcError: LocalizedError {
             return "操作太频繁，请 \(sec) 秒后再试"
         case .unauthorized:
             return "登录已失效，请重新登录"
-        case .malformed:
-            return "服务端返回格式异常"
+        case .malformed(let detail):
+            return detail.isEmpty ? "服务端返回格式异常" : "服务端返回格式异常：\(detail)"
         case .notReady:
             return "连接尚未就绪"
         }
@@ -41,12 +41,30 @@ enum RpcError: LocalizedError {
         case "UNAUTHORIZED": return "登录已失效，请重新登录"
         case "INVALID_CREDENTIALS": return "用户名或密码不正确"
         case "USER_NOT_FOUND": return "用户不存在"
-        case "USERNAME_TAKEN": return "用户名已被占用"
         case "PERMISSION_DENIED": return "没有权限"
         case "NOT_MEMBER": return "你不在这个群里"
         case "FLOOD_WAIT": return "操作太频繁"
-        case "INVALID_CODE": return "验证码不正确"
         case "SESSION_REQUIRED", "REPLAY_DETECTED": return "加密会话已过期，正在重连"
+
+        case "EMAIL_REQUIRED", "INVALID_EMAIL", "EMAIL_NOT_FOUND": return "请填一个能收信的邮箱"
+        case "EMAIL_DOMAIN_NOT_ALLOWED": return "仅支持 QQ / 163 / 126 / Outlook / Hotmail / Gmail 邮箱"
+        case "INVALID_EMAIL_CODE", "INVALID_CODE": return "邮箱验证码不对，或已经过期"
+        case "EMAIL_EXISTS": return "这个邮箱已经绑过账号了"
+        case "EMAIL_NOT_BOUND": return "这个账号还没绑定邮箱"
+        case "EMAIL_SEND_FAILED", "EMAIL_NOT_CONFIGURED": return "服务端发信失败，稍后再试"
+        case "CODE_TOO_FREQUENT": return "验证码发得太频繁，等一会儿"
+
+        case "INVALID_PASSWORD", "INVALID_OLD_PASSWORD": return "密码不正确"
+        case "INVALID_USERNAME": return "用户名只能是字母、数字和下划线"
+        case "USERNAME_TAKEN": return "用户名已被占用"
+
+        case "CHAT_NOT_FOUND": return "会话不存在，可能已被解散"
+        case "NOT_FRIEND": return "你们还不是好友"
+        case "CANNOT_CHAT_SELF": return "不能和自己聊天"
+        case "OWNER_CANNOT_LEAVE": return "群主不能直接退群，先转让群主"
+        case "MEDIA_NOT_UPLOADED": return "文件还没传完"
+        case "RED_PACKET_CANNOT_RECALL": return "红包消息不能撤回"
+
         default: return code.isEmpty ? "请求失败" : code
         }
     }
@@ -140,7 +158,7 @@ actor Rpc {
         do {
             json = try JSONSerialization.data(withJSONObject: payload)
         } catch {
-            throw RpcError.malformed
+            throw RpcError.malformed("本地请求序列化失败")
         }
 
         let frame = try Noise.sealJSON(json, session: &s, resume: false)
@@ -163,15 +181,36 @@ actor Rpc {
             throw RpcError.http(0, error.localizedDescription)
         }
 
-        let plain = try Noise.openServerFrame(resp, session: s)
-        guard let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any],
-              let results = obj["results"] as? [[String: Any]],
-              let first = results.first else {
-            throw RpcError.malformed
+        let plain: Data
+        do {
+            plain = try Noise.openServerFrame(resp, session: s)
+        } catch {
+            // 会话密钥对不上（服务端重启 / 换了 key）时，重握手一次比直接报错有用
+            if attempt < 1, let nf = error as? Noise.Failure, case .crypto = nf {
+                session = nil
+                return try await call(method, params, token: token, attempt: attempt + 1)
+            }
+            throw error
         }
+        guard let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
+            WireLog.shared.add("\(method) · \(resp.count)B · 明文不是 JSON：\(previewText(plain, limit: 100))")
+            throw RpcError.malformed("返回不是 JSON 对象（\(resp.count) 字节）\(previewText(plain, limit: 120))")
+        }
+        guard let results = obj["results"] as? [[String: Any]], let first = results.first else {
+            // 顶层直接是错误对象时，把服务端原话带出来，别只丢一句「格式异常」
+            if let err = obj["err"] as? String {
+                WireLog.shared.add("\(method) · \(resp.count)B · 顶层 \(err)")
+                throw RpcError.api(err, obj["msg"] as? String ?? previewText(plain, limit: 100))
+            }
+            WireLog.shared.add("\(method) · \(resp.count)B · 缺 results：\(previewText(plain, limit: 100))")
+            throw RpcError.malformed("缺少 results 字段\(previewText(plain, limit: 120))")
+        }
+        WireLog.shared.add("\(method) · \(resp.count)B · ok=\((first["ok"] as? Bool) == true)")
 
         if (first["ok"] as? Bool) == true {
-            return first["r"] as? [String: Any] ?? [:]
+            if let r = first["r"] as? [String: Any] { return r }
+            if let list = first["r"] as? [Any] { return ["items": list] }
+            return [:]
         }
 
         let code = first["err"] as? String ?? "UNKNOWN"
@@ -204,8 +243,10 @@ actor Rpc {
         let plain = try Noise.openServerFrame(resp, session: s)
         guard let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any],
               let results = obj["results"] as? [[String: Any]] else {
-            throw RpcError.malformed
+            WireLog.shared.add("batch(\(calls.count)) · \(resp.count)B · 解析失败：\(previewText(plain, limit: 100))")
+            throw RpcError.malformed("批量返回结构不对（\(resp.count) 字节）\(previewText(plain, limit: 120))")
         }
+        WireLog.shared.add("batch(\(calls.count)) · \(resp.count)B · \(results.count) 条")
         return results
     }
 
@@ -222,7 +263,7 @@ actor Rpc {
         guard let s = session else { throw RpcError.notReady }
         let plain = try Noise.openServerFrame(frame, session: s)
         guard let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
-            throw RpcError.malformed
+            throw RpcError.malformed("WS 帧不是 JSON：\(previewText(plain, limit: 80))")
         }
         return obj
     }

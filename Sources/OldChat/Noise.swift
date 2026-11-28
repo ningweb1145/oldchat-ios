@@ -101,7 +101,7 @@ enum Noise {
     }
 
     static func open(_ key: Data, counter: UInt64, blob: Data, aad: Data) throws -> Data {
-        guard blob.count > 16 else { throw Failure.crypto("报文太短") }
+        guard blob.count > 16 else { throw Failure.crypto("报文太短（\(blob.count) 字节）") }
         let split = blob.count - 16
         let box = try ChaChaPoly.SealedBox(nonce: nonce(counter),
                                            ciphertext: blob.prefix(split),
@@ -109,7 +109,7 @@ enum Noise {
         do {
             return try ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: aad)
         } catch {
-            throw Failure.crypto("校验失败")
+            throw Failure.crypto("校验失败（counter=\(counter)，\(blob.count) 字节）——通常是加密会话已失效")
         }
     }
 
@@ -171,7 +171,8 @@ enum Noise {
         let resp = try await HTTP.post(base.appendingPathComponent("v3/rpc"), body: frame,
                                        contentType: "application/octet-stream")
         guard resp.count > 74, resp[0] == 1, (resp[1] >> 6) == 2 else {
-            throw Failure.handshake("不是握手响应帧")
+            let hint = resp.isEmpty ? "空响应" : "\(resp.count) 字节：\(previewText(resp, limit: 120))"
+            throw Failure.handshake("不是握手响应帧（\(hint)）")
         }
 
         let sid = resp.subdata(in: 2..<18)
@@ -232,7 +233,16 @@ enum Noise {
     /// 解服务端帧：返回 (counter, 明文)
     static func openServerFrame(_ frame: Data, session: Session) throws -> Data {
         guard frame.count > 42, frame[0] == 1, (frame[1] >> 6) == 0 else {
-            throw Failure.crypto("服务端帧格式异常")
+            // 这里最常见的不是「解密坏了」，而是某个代理 / 网关回了明文错误页
+            var hint = "\(frame.count) 字节"
+            if frame.isEmpty {
+                hint = "空响应"
+            } else if frame[0] == 0x7B || frame[0] == 0x3C {
+                hint = "明文：\(previewText(frame, limit: 120))"
+            } else {
+                hint = "\(frame.count) 字节，开头 \(frame.prefix(6).hexString)"
+            }
+            throw Failure.crypto("服务端帧格式异常（\(hint)）")
         }
         var counter: UInt64 = 0
         for i in 18..<26 { counter = (counter << 8) | UInt64(frame[i]) }
