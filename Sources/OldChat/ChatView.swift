@@ -30,6 +30,10 @@ struct ChatView: View {
     @State private var quoteDraft: QuoteInfo?
     /// 是否跟随最新消息：用户上滑看历史时置 false，滑回底部自动恢复
     @State private var followBottom = true
+    /// 离开底部那一刻的最后一条 seq，用来算“下面还有几条新消息”
+    @State private var backFloorSeq = 0
+    /// 正在被程序化滚回底部：这期间忽略观察器的“离开底部”判定
+    @State private var jumping = false
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
@@ -62,8 +66,36 @@ struct ChatView: View {
                         Color.clear
                             .frame(height: 1)
                             .id("bottom")
-                            .onAppear { followBottom = true }
+                            .onAppear {
+                                followBottom = true
+                                backFloorSeq = 0
+                            }
                     }
+                    .background(
+                        ScrollBottomObserver { distance in
+                            if jumping {
+                                if distance < 24 {
+                                    jumping = false
+                                    backFloorSeq = 0
+                                    if !followBottom {
+                                        withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
+                                    }
+                                }
+                                return
+                            }
+                            // 滞回：贴底 24pt 内算在底部，离开 90pt 才算真的往上翻了，
+                            // 这样图片撑高、输入区伸缩不会把按钮闪出来。
+                            if followBottom {
+                                guard distance > 90 else { return }
+                                backFloorSeq = list.last?.seq ?? 0
+                                withAnimation(.easeOut(duration: 0.16)) { followBottom = false }
+                            } else {
+                                guard distance < 24 else { return }
+                                backFloorSeq = 0
+                                withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
+                            }
+                        }
+                    )
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                 }
@@ -86,10 +118,17 @@ struct ChatView: View {
                         stick(proxy, animated: true)
                     }
                 }
-                .simultaneousGesture(scrollIntent)
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                     if followBottom { stick(proxy, animated: true) }
                 }
+                .overlay(
+                    Group {
+                        if !followBottom {
+                            backToBottom(proxy)
+                        }
+                    },
+                    alignment: .bottomTrailing
+                )
             }
 
             if let uid = store.typing[chatID] {
@@ -491,6 +530,7 @@ struct ChatView: View {
         text = ""
         quoteDraft = nil
         followBottom = true
+        backFloorSeq = 0
         store.send(body, to: chatID, quote: draft)
     }
 
@@ -560,12 +600,52 @@ struct ChatView: View {
         }
     }
 
-    /// 用户往上翻历史时停止自动跟随，滑回底部由锚点恢复
-    private var scrollIntent: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                if value.translation.height < -16 { followBottom = false }
+    /// 下面还有多少条是离开底部之后才来的
+    private var unseen: Int {
+        guard backFloorSeq > 0 else { return 0 }
+        return list.reduce(0) { $0 + ($1.seq > backFloorSeq ? 1 : 0) }
+    }
+
+    /// QQ 式“回到底部”悬浮按钮
+    private func backToBottom(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            jumping = true
+            withAnimation(.easeOut(duration: 0.16)) {
+                followBottom = true
+                backFloorSeq = 0
             }
+            stick(proxy, animated: true)
+            // 兜底：万一观察器没回调，1.4 秒后解除豁免
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { jumping = false }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(m.surfaceHighest)
+                    .frame(width: 42, height: 42)
+                    .shadow(color: Color.black.opacity(0.16), radius: 8, y: 3)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(m.primary)
+
+                if unseen > 0 {
+                    Text(unseen > 99 ? "99+" : "\(unseen)")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(m.onPrimary)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(m.primary)
+                        .clipShape(Capsule())
+                        .offset(x: 17, y: -16)
+                }
+            }
+            .frame(width: 42, height: 42)
+        }
+        .buttonStyle(PressStyle())
+        .padding(.trailing, 14)
+        .padding(.bottom, 14)
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 
     /// 长按菜单：所有消息类型统一入口，图片/语音/转发也能引用
@@ -859,5 +939,74 @@ struct SwipeToQuote<Content: View>: View {
                 armed = false
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) { offset = 0 }
             }
+    }
+}
+
+
+// MARK: - 滚动位置观察
+
+/// SwiftUI 的 ScrollView 拿不到 contentOffset，手势又容易被滚动吞掉。
+/// 这里挂一个透明探针，顺着 superview 找到底层的 UIScrollView，
+/// 直接观察 offset / contentSize，回调「距离底部还有多远」。
+struct ScrollBottomObserver: UIViewRepresentable {
+    var onChange: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> ProbeView {
+        let v = ProbeView()
+        v.onChange = onChange
+        return v
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.onChange = onChange
+    }
+
+    final class ProbeView: UIView {
+        var onChange: ((CGFloat) -> Void)?
+        private weak var scroll: UIScrollView?
+        private var offsetToken: NSKeyValueObservation?
+        private var sizeToken: NSKeyValueObservation?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if scroll == nil { attach() }
+        }
+
+        private func attach() {
+            guard scroll == nil, let sv = findScrollView() else { return }
+            scroll = sv
+            offsetToken = sv.observe(\.contentOffset, options: [.new]) { [weak self] sv, _ in
+                self?.report(sv)
+            }
+            sizeToken = sv.observe(\.contentSize, options: [.new]) { [weak self] sv, _ in
+                self?.report(sv)
+            }
+            report(sv)
+        }
+
+        private func findScrollView() -> UIScrollView? {
+            var view: UIView? = superview
+            while let v = view {
+                if let sv = v as? UIScrollView { return sv }
+                view = v.superview
+            }
+            return nil
+        }
+
+        private func report(_ sv: UIScrollView) {
+            let inset = sv.adjustedContentInset
+            let visible = sv.bounds.height - inset.top - inset.bottom
+            guard visible > 0 else { return }
+            let offset = sv.contentOffset.y + inset.top
+            let distance = sv.contentSize.height - offset - visible
+            let value = max(0, distance)
+            // 一律异步回调：avoid "Modifying state during view update"
+            DispatchQueue.main.async { [weak self] in self?.onChange?(value) }
+        }
     }
 }
