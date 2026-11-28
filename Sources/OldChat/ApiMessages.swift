@@ -115,6 +115,22 @@ extension Api {
         return ok
     }
 
+    /// 合并转发：把若干条消息打成一个 `[[OC_FWD_V1]]` 包，作为一条 text 发出去。
+    /// 官方 APK 就是这么存的，接收端会渲染成「聊天记录」卡片。
+    static func forwardMerged(bundle: ForwardBundle, to chatIDs: [Int]) async throws -> Int {
+        let body = bundle.encoded()
+        var ok = 0
+        for chatID in chatIDs {
+            do {
+                _ = try await sendRich(chatID: chatID, type: 1, body: body)
+                ok += 1
+            } catch {
+                continue
+            }
+        }
+        return ok
+    }
+
     /// 精确已读：把 max_seq 提到指定值，而不是永远用 Int64.max
     static func markRead(chatID: Int, maxSeq: Int) async {
         _ = try? await Rpc.shared.call("messages.read",

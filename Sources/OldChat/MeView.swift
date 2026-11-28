@@ -47,10 +47,15 @@ struct MeView: View {
                     }
                     .buttonStyle(PressStyle())
 
-                    Text("旧聊 iOS 2.0 · 协议与 Android 端一致")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(m.onSurfaceVariant)
-                        .padding(.top, 2)
+                    HStack(spacing: 3) {
+                        Text("旧聊 iOS 2.0 ·")
+                            .foregroundColor(m.onSurfaceVariant)
+                        Text("柠跃")
+                            .fontWeight(.semibold)
+                            .foregroundColor(Color(hex: "#2F6BFF"))
+                    }
+                    .font(.system(size: 10.5))
+                    .padding(.top, 2)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -58,6 +63,8 @@ struct MeView: View {
             }
             .background(m.surface.ignoresSafeArea())
             .navigationBarHidden(true)
+        .nativeSwipeBack()
+            .onAppear { store.refreshMe() }
             .sheet(item: $route) { route in
                 destination(route)
             }
@@ -93,7 +100,13 @@ struct MeView: View {
 
     private var profileCard: some View {
         VStack(spacing: 10) {
-            Avatar(title: store.me.initials, tint: store.me.tint, size: 78, url: store.me.avatar)
+            Button { route = .edit } label: {
+                Avatar(title: store.me.initials, tint: store.me.tint, size: 78, url: store.me.avatar)
+                    .overlay(
+                        Circle().stroke(m.primary.opacity(0.18), lineWidth: 2)
+                    )
+            }
+            .buttonStyle(PressStyle())
             VStack(spacing: 3) {
                 HStack(spacing: 6) {
                     Text(store.me.display)
@@ -196,21 +209,59 @@ struct EditProfileView: View {
 
     @State private var nickname = ""
     @State private var bio = ""
+    /// 服务端存的是 ocmedia:// 引用；上传完直接把引用交回去
     @State private var avatar = ""
+    @State private var picked: UIImage?
+    @State private var showPicker = false
+    @State private var uploading = false
     @State private var busy = false
     @State private var loaded = false
+    @State private var error = ""
 
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(spacing: 14) {
-                    Avatar(title: nickname.isEmpty ? store.me.initials : String(nickname.prefix(1)),
-                           tint: store.me.tint, size: 84, url: avatar)
-                        .padding(.top, 6)
+                VStack(spacing: 16) {
+                    Button { showPicker = true } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            if let picked {
+                                Image(uiImage: picked)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 90, height: 90)
+                                    .clipShape(Circle())
+                            } else {
+                                Avatar(title: nickname.isEmpty ? store.me.initials : String(nickname.prefix(1)),
+                                       tint: store.me.tint, size: 90, url: avatar)
+                            }
+                            ZStack {
+                                Circle().fill(m.primary).frame(width: 30, height: 30)
+                                Image(systemName: uploading ? "arrow.triangle.2.circlepath" : "camera.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(m.onPrimary)
+                            }
+                            .overlay(Circle().stroke(m.surface, lineWidth: 2))
+                        }
+                    }
+                    .buttonStyle(PressStyle())
+                    .padding(.top, 8)
+
+                    Text(uploading ? "头像上传中…" : "点头像从相册换一张")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(m.onSurfaceVariant)
+
                     M3Field(label: "昵称", text: $nickname, placeholder: "别人看到的名字", icon: "face.smiling")
                     M3Field(label: "个性签名", text: $bio, placeholder: "一句话介绍自己", icon: "text.quote")
-                    M3Field(label: "头像地址", text: $avatar, placeholder: "https://…", keyboard: .URL, icon: "photo")
-                    M3Button(title: busy ? "保存中…" : "保存", icon: "checkmark", fullWidth: true, enabled: !busy) {
+
+                    if !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundColor(m.error)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    M3Button(title: busy ? "保存中…" : "保存", icon: "checkmark", fullWidth: true,
+                             enabled: !busy && !uploading) {
                         save()
                     }
                 }
@@ -219,7 +270,13 @@ struct EditProfileView: View {
             .background(m.surface.ignoresSafeArea())
             .navigationBarTitle("编辑资料", displayMode: .inline)
             .navigationBarItems(leading: Button("取消") { presentation.wrappedValue.dismiss() })
+            .sheet(isPresented: $showPicker) {
+                ImagePicker { image in
+                    if let image { uploadAvatar(image) }
+                }
+            }
         }
+        .navigationViewStyle(StackNavigationViewStyle())
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -229,23 +286,55 @@ struct EditProfileView: View {
         }
     }
 
-    private func save() {
-        busy = true
+    /// 相册选图 → 压到 512 → 上传 → 拿 media_id 拼 ocmedia 引用
+    private func uploadAvatar(_ image: UIImage) {
+        picked = image
+        uploading = true
+        error = ""
         Task {
             do {
-                let profile = try await Api.updateProfile(nickname: nickname, bio: bio, avatarURL: avatar)
+                let scaled = image.ocScaled(max: 512)
+                guard let data = scaled.jpegData(compressionQuality: 0.86) else {
+                    throw RpcError.malformed("图片压缩失败")
+                }
+                let id = try await Api.upload(data, mime: "image/jpeg", filename: "avatar.jpg")
+                guard id > 0 else { throw RpcError.malformed("上传后没拿到 media_id") }
+                await MainActor.run {
+                    avatar = MediaRef.build(scope: 0, mediaID: id)
+                    uploading = false
+                }
+            } catch {
+                await MainActor.run {
+                    uploading = false
+                    picked = nil
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func save() {
+        busy = true
+        error = ""
+        Task {
+            do {
+                _ = try await Api.updateProfile(nickname: nickname, bio: bio,
+                                                avatarURL: avatar.isEmpty ? nil : avatar)
                 await MainActor.run {
                     var me = store.me
-                    if !profile.nickname.isEmpty { me.nickname = profile.nickname }
+                    if !nickname.isEmpty { me.nickname = nickname }
                     me.signature = bio
-                    me.avatar = avatar
+                    if !avatar.isEmpty { me.avatar = avatar }
                     store.me = me
                     busy = false
                     store.show("已保存")
                     presentation.wrappedValue.dismiss()
                 }
             } catch {
-                await MainActor.run { busy = false; store.show(error.localizedDescription) }
+                await MainActor.run {
+                    busy = false
+                    self.error = error.localizedDescription
+                }
             }
         }
     }

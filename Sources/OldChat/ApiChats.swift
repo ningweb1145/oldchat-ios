@@ -8,13 +8,34 @@ extension Api {
         let r = try await Rpc.shared.call("chats.getInfo", ["chat_id": chatID], token: Prefs.token)
         var info = ChatInfo.from(r)
         if info.chatID == 0 { info.chatID = chatID }
-        // 成员列表可能单独在 members / users 里
-        if info.members.isEmpty {
-            var list = r.arr("members")
-            if list.isEmpty { list = r.arr("users") }
-            info.members = list.compactMap { ChatMember.from($0) }
+        // getInfo 只回 member_count，成员要单独走 chat.members.diff
+        if info.isGroup && info.members.count < max(info.memberCount, 1) {
+            if let full = try? await fullMembers(chatID: chatID) {
+                if !full.isEmpty { info.members = full }
+            }
         }
         return info
+    }
+
+    /// 拉全量群成员：diff 分页，最多 5 页（1000 人）
+    static func fullMembers(chatID: Int) async throws -> [ChatMember] {
+        var collected: [ChatMember] = []
+        var version = 0
+        for _ in 0..<5 {
+            let page = try await memberDiff(chatID: chatID, sinceVersion: version)
+            let merged = page.full.isEmpty ? (page.added + page.updated) : page.full
+            for m in merged {
+                if let idx = collected.firstIndex(where: { $0.uid == m.uid }) {
+                    collected[idx] = m
+                } else {
+                    collected.append(m)
+                }
+            }
+            if !page.hasMore { break }
+            if page.nextVersion <= version { break }
+            version = page.nextVersion
+        }
+        return collected
     }
 
     @discardableResult
@@ -80,24 +101,43 @@ extension Api {
 
     struct MemberDiff {
         var version: Int = 0
+        var nextVersion: Int = 0
+        var hasMore: Bool = false
         var added: [ChatMember] = []
         var updated: [ChatMember] = []
         var removed: [Int] = []
         var full: [ChatMember] = []
     }
 
-    /// 成员变更增量；since_version 传上次拿到的 version
-    static func memberDiff(chatID: Int, sinceVersion: Int) async throws -> MemberDiff {
+    /// 成员增量。官方参数是 `since_ver` + `limit`，返回 `next_ver` / `has_more`
+    static func memberDiff(chatID: Int, sinceVersion: Int, limit: Int = 200) async throws -> MemberDiff {
         let r = try await Rpc.shared.call("chat.members.diff",
-                                          ["chat_id": chatID, "since_version": sinceVersion],
+                                          ["chat_id": chatID, "since_ver": sinceVersion, "limit": limit],
                                           token: Prefs.token)
         var d = MemberDiff()
         d.version = r.firstInt("version", "members_version")
-        d.added = r.arr("added").compactMap { ChatMember.from($0) }
-        d.updated = r.arr("updated").compactMap { ChatMember.from($0) }
-        d.full = r.arr("members").compactMap { ChatMember.from($0) }
+        d.nextVersion = r.firstInt("next_ver", "next_version", "version", "members_version")
+        d.hasMore = r.b("has_more")
+        // users 里是完整资料，members 里只有 user_id + role，先建索引再补
+        var profiles: [Int: [String: Any]] = [:]
+        for u in r.arr("users") {
+            let uid = u.firstInt("user_id", "uid")
+            if uid > 0 { profiles[uid] = u }
+        }
+        func merge(_ raw: [String: Any]) -> ChatMember? {
+            var item = raw
+            let uid = item.firstInt("user_id", "uid")
+            if uid > 0, let p = profiles[uid] {
+                for (k, v) in p where item[k] == nil { item[k] = v }
+                if item["nickname"] == nil { item["nickname"] = p["nickname"] }
+            }
+            return ChatMember.from(item)
+        }
+        d.added = r.arr("added").compactMap { merge($0) }
+        d.updated = r.arr("updated").compactMap { merge($0) }
+        d.full = r.arr("members").compactMap { merge($0) }
         for item in r.arr("removed") {
-            let uid = jsonInt(item["uid"] ?? item["user_id"] ?? item) ?? 0
+            let uid = jsonInt(item["uid"] ?? item["user_id"]) ?? 0
             if uid > 0 { d.removed.append(uid) }
         }
         if let list = r["removed"] as? [Int] { d.removed += list }

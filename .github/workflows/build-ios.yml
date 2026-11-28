@@ -56,6 +56,7 @@ jobs:
           cp build/OldChat "$APP/OldChat"
           cp Info.plist "$APP/Info.plist"
           cp Resources/AppIcon/*.png "$APP/"
+          [ -f Resources/Logo.png ] && cp Resources/Logo.png "$APP/"
           plutil -convert binary1 "$APP/Info.plist"
           # ad-hoc 签名，安装时 Sideloadly/AltStore 会重签
           codesign --force --deep --sign - "$APP" || echo "codesign 跳过"

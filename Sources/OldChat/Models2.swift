@@ -58,27 +58,62 @@ struct ChatInfo: Equatable {
 
     static func from(_ raw: [String: Any]) -> ChatInfo {
         var info = ChatInfo()
+        // chats.getInfo 的真实结构：
+        // {"chat":{"chat_id":1,"member_count":60,"top_seq":…,
+        //          "ext":{"title":"旧聊官方群","avatar_media_id":7,"avatar_url":"…",
+        //                 "announcement":"…","global_mute":false,"is_official":true}},
+        //  "my_member":{"uid":…,"ext":{"group_nick":"…"}}, "my_role":0}
+        // 之前直接读 chat.title，取不到就填成「会话 1」，群资料页因此名字是错的。
         let body = raw.o("chat") ?? raw
+        let ext = body.o("ext") ?? [:]
+        let my = raw.o("my_member") ?? [:]
+        let myExt = my.o("ext") ?? [:]
+
         info.chatID = body.firstInt("chat_id", "id")
-        info.type = body.firstInt("type", "chat_type") == 0 ? 1 : body.firstInt("type", "chat_type")
-        info.title = body.firstString("title", "name")
-        info.avatar = body.firstString("avatar_url", "avatar")
-        info.announcement = body.firstString("announcement", "notice")
-        info.announcementMode = body.firstInt("announcement_mode")
-        info.globalMute = body.b("global_mute")
-        info.role = body.firstInt("role", "my_role")
+        var kind = body.firstInt("type", "chat_type")
+        if kind == 0, let text = body["type"] as? String { kind = text == "group" ? 2 : 1 }
+        if kind == 0 { kind = raw.firstInt("type") }
+        info.type = kind == 0 ? 1 : kind
+
+        let title = ext.firstString("title", "name")
+        info.title = title.isEmpty ? body.firstString("title", "name") : title
+
+        // 头像优先用 media_id 现拼引用，避免拿到过期直链
+        let avatarID = ext.firstInt("avatar_media_id")
+        let avatarURL = ext.firstString("avatar_url", "avatar")
+        if avatarID > 0 {
+            info.avatar = MediaRef.build(scope: info.chatID, mediaID: avatarID)
+        } else {
+            info.avatar = avatarURL
+        }
+
+        info.announcement = ext.firstString("announcement", "notice")
+        info.announcementMode = ext.firstInt("announcement_mode")
+        info.globalMute = ext.b("global_mute")
+        info.isOfficial = ext.b("is_official")
+        info.ownerID = ext.firstInt("owner_id", "creator_id") == 0 ? body.firstInt("owner_id", "creator_id") : ext.firstInt("owner_id", "creator_id")
         info.memberCount = body.firstInt("member_count", "members")
-        info.ownerID = body.firstInt("owner_id", "creator_id", "owner")
         info.peerID = body.firstInt("peer_user_id", "peer_id")
+        info.role = raw.firstInt("my_role", "role")
+        info.myGroupNick = myExt.firstString("group_nick").isEmpty ? my.firstString("group_nick") : myExt.firstString("group_nick")
+
         let ms = jsonDouble(body["created_at"]) ?? 0
         info.createdAt = Date(timeIntervalSince1970: ms > 1_000_000_000_000 ? ms / 1000 : ms)
-        info.version = body.firstInt("version", "members_version")
-        info.isOfficial = body.b("is_official")
-        info.myGroupNick = body.firstString("my_group_nick", "group_nick")
-        let list = body.arr("members")
-        info.members = list.compactMap { ChatMember.from($0) }
-        if info.memberCount == 0 { info.memberCount = info.members.count }
-        if info.title.isEmpty { info.title = "会话 \(info.chatID)" }
+        info.version = body.firstInt("members_version", "version")
+
+        var list = body.arr("members")
+        if list.isEmpty { list = raw.arr("members") }
+        var members = list.compactMap { ChatMember.from($0) }
+        if let mine = ChatMember.from(my), mine.uid > 0 {
+            if let idx = members.firstIndex(where: { $0.uid == mine.uid }) {
+                if members[idx].groupNick.isEmpty { members[idx].groupNick = mine.groupNick }
+                if members[idx].role == 0 { members[idx].role = mine.role }
+            } else {
+                members.append(mine)
+            }
+        }
+        info.members = members
+        if info.memberCount == 0 { info.memberCount = members.count }
         return info
     }
 }
@@ -100,19 +135,34 @@ struct FriendRequest: Identifiable, Equatable {
     var pending: Bool { status.isEmpty || status == "pending" }
 
     static func from(_ raw: [String: Any]) -> FriendRequest? {
-        let rid = raw.firstInt("request_id", "id")
+        var rid = raw.firstInt("request_id", "id")
+        if rid == 0 {
+            // 1.0.28 的 id 是字符串
+            rid = Int(jsonString(raw["id"])) ?? 0
+            if rid == 0, let tail = jsonString(raw["id"]).split(separator: "_").last, let n = Int(tail) { rid = n }
+        }
         guard rid > 0 else { return nil }
-        let from = raw.o("from_user") ?? raw.o("user") ?? raw
-        let ms = jsonDouble(raw["created_at"]) ?? 0
+        let from = raw.o("from_user") ?? raw.o("user") ?? [:]
+        // status：数字 0 = 待处理，1/2 = 已同意/已拒绝；字符串同理
+        var status = raw.firstString("status")
+        if status == "0" { status = "pending" }
+        if status.isEmpty, raw["status"] == nil { status = "pending" }
+        let ms = jsonDouble(raw["created_at"]) ?? jsonDouble(raw["time"]) ?? 0
         return FriendRequest(id: rid,
-                             fromUID: from.firstInt("uid", "user_id", "from_user_id"),
-                             username: from.firstString("username"),
-                             nickname: from.firstString("nickname", "display_name"),
-                             avatar: from.firstString("avatar_url", "avatar"),
+                             fromUID: from.firstInt("uid", "user_id", "from_user_id") == 0
+                                ? raw.firstInt("from_uid", "from_user_id")
+                                : from.firstInt("uid", "user_id", "from_user_id"),
+                             username: from.firstString("username").isEmpty ? raw.firstString("from_username") : from.firstString("username"),
+                             nickname: from.firstString("nickname", "display_name").isEmpty
+                                ? raw.firstString("from_display_name", "from_name")
+                                : from.firstString("nickname", "display_name"),
+                             avatar: from.firstString("avatar_url", "avatar").isEmpty
+                                ? raw.firstString("avatar_url", "from_avatar")
+                                : from.firstString("avatar_url", "avatar"),
                              message: raw.firstString("message", "greeting"),
-                             status: raw.firstString("status"),
+                             status: status,
                              createdAt: Date(timeIntervalSince1970: ms > 1_000_000_000_000 ? ms / 1000 : ms),
-                             incoming: raw.b("incoming"))
+                             incoming: raw.b("incoming") || raw.firstInt("direction") == 0)
     }
 }
 

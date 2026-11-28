@@ -811,13 +811,18 @@ final class ImageCache {
 
     func load(_ url: String) async -> UIImage? {
         if let hit = cached(url) { return hit }
-        guard let u = URL(string: url), let scheme = u.scheme,
+        // ocmedia:// 引用要先换成签名地址，否则头像全是空白
+        let real = await MediaResolver.shared.resolve(url)
+        guard !real.isEmpty else { return nil }
+        if real != url, let hit = cached(real) { store(hit, for: url); return hit }
+        guard let u = URL(string: real), let scheme = u.scheme,
               scheme == "http" || scheme == "https" else { return nil }
         var req = URLRequest(url: u)
         req.timeoutInterval = 20
         guard let (data, _) = try? await URLSession.shared.ocData(req),
               let image = UIImage(data: data) else { return nil }
         store(image, for: url)
+        store(image, for: real)
         return image
     }
 }

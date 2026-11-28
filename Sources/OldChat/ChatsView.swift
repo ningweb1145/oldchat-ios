@@ -38,7 +38,7 @@ struct ChatsView: View {
                             LazyVStack(spacing: 8) {
                                 ForEach(list) { dialog in
                                     NavigationLink(destination: ChatView(chatID: dialog.chatID,
-                                                                        title: dialog.title,
+                                                                        title: dialog.displayTitle,
                                                                         isGroup: dialog.isGroup)) {
                                         row(dialog)
                                     }
@@ -57,6 +57,7 @@ struct ChatsView: View {
                     .padding(.bottom, 92)
             }
             .navigationBarHidden(true)
+        .nativeSwipeBack()
             .sheet(isPresented: $showGroup) { NewGroupView().environmentObject(store) }
             .sheet(isPresented: $showJoin) { JoinGroupView().environmentObject(store) }
             .sheet(isPresented: $showSearchUser) { UserSearchView().environmentObject(store) }
@@ -75,7 +76,7 @@ struct ChatsView: View {
                         Circle()
                             .fill(Live.shared.connected ? m.success : m.outline)
                             .frame(width: 6, height: 6)
-                        Text(Live.shared.connected ? "实时通道已连接 · 3 秒轮询兜底" : "3 秒轮询同步中")
+                        Text(Live.shared.connected ? "实时同步中" : "连接中…")
                             .font(.system(size: 11.5))
                             .foregroundColor(m.onSurfaceVariant)
                     }
@@ -127,7 +128,7 @@ struct ChatsView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(dialog.title)
+                    Text(dialog.displayTitle)
                         .font(.system(size: 15.5, weight: .semibold))
                         .foregroundColor(m.onSurface)
                         .lineLimit(1)

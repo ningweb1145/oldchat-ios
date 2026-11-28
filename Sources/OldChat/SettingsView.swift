@@ -68,7 +68,7 @@ struct SettingsView: View {
                     group("关于") {
                         row("版本", version)
                         divider
-                        row("协议", "旧聊 Next v3")
+                        row("客户端", "柠跃")
                         divider
                         row("最低系统", "iOS 14.0")
                         divider
@@ -79,11 +79,16 @@ struct SettingsView: View {
                              kind: .outlined, fullWidth: true) { confirmLogout = true }
                         .padding(.top, 2)
 
-                    Text("按 Android 1.0.28 的协议实现的原生 iOS 客户端，协议层完全一致，界面为独立实现。")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(m.onSurfaceVariant)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 10)
+                    HStack(spacing: 0) {
+                        Text("柠跃")
+                            .fontWeight(.semibold)
+                            .foregroundColor(Color(hex: "#2F6BFF"))
+                        Text(" · 旧聊 Next 原生 iOS 客户端")
+                            .foregroundColor(m.onSurfaceVariant)
+                    }
+                    .font(.system(size: 10.5))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 10)
                 }
                 .padding(16)
                 .padding(.bottom, 20)

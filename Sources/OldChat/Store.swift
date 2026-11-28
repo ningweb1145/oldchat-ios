@@ -25,6 +25,8 @@ final class Store: ObservableObject {
     @Published var activeChatID: Int?
     /// chatID → 正在输入的人
     @Published var typing: [Int: Int] = [:]
+    /// chatID → 服务端给的真实标题（会话列表里的 title 可能是空的）
+    @Published var chatTitles: [Int: String] = [:]
 
     private var toastToken = 0
     private var pollTimer: Timer?
@@ -63,13 +65,22 @@ final class Store: ObservableObject {
     // MARK: - 启动 / 登录
 
     func start() {
+        // 先把本地缓存的资料顶上去，界面立刻有昵称/头像/信誉分，不用等网络
+        if Prefs.loggedIn {
+            me = UserProfile(uid: Prefs.uid,
+                             username: Prefs.username,
+                             nickname: Prefs.nickname,
+                             avatar: Prefs.avatar,
+                             signature: Prefs.signature,
+                             email: Prefs.email,
+                             title: Prefs.userTitle,
+                             reputation: Prefs.reputation,
+                             coins: Prefs.coins)
+            Rpc.shared.setBase(Prefs.baseURL)
+        }
         Task {
-            let cfg = await Bootstrap.load()
             if Prefs.apiHost.isEmpty {
                 _ = await Server.resolve()
-            }
-            await MainActor.run {
-                self.announcement = cfg.announcement
                 Rpc.shared.setBase(Prefs.baseURL)
             }
             if Prefs.loggedIn {
@@ -77,6 +88,9 @@ final class Store: ObservableObject {
                 Live.shared.start()
                 self.startPolling()
             }
+            // 公告/更新检查不挡首屏
+            let cfg = await Bootstrap.load()
+            await MainActor.run { self.announcement = cfg.announcement }
         }
     }
 
@@ -136,6 +150,7 @@ final class Store: ObservableObject {
         messages = [:]
         friendRequests = []
         moments = []
+        chatTitles = [:]
         activeChatID = nil
     }
 
@@ -157,6 +172,26 @@ final class Store: ObservableObject {
             await loadRequests()
         } catch {
             await MainActor.run { self.lastError = error.localizedDescription }
+        }
+    }
+
+    /// 只刷自己的资料：进「我」页时先把这个调起来，信誉分/旧币不用等整批同步
+    func refreshMe() {
+        guard Prefs.loggedIn else { return }
+        Task {
+            guard let p = try? await Api.me() else { return }
+            await MainActor.run {
+                var merged = self.me
+                merged.uid = p.uid > 0 ? p.uid : merged.uid
+                if !p.username.isEmpty { merged.username = p.username }
+                if !p.nickname.isEmpty { merged.nickname = p.nickname }
+                if !p.avatar.isEmpty { merged.avatar = p.avatar }
+                if !p.signature.isEmpty { merged.signature = p.signature }
+                if !p.title.isEmpty { merged.title = p.title }
+                if p.reputation > 0 { merged.reputation = p.reputation }
+                merged.coins = p.coins
+                self.me = merged
+            }
         }
     }
 
@@ -319,6 +354,34 @@ final class Store: ObservableObject {
     // MARK: - 会话
 
     /// 进入会话：重置未读、开轮询
+    /// 会话标题：先看服务端详情，再看会话列表，最后兜底
+    func title(for chatID: Int, fallback: String) -> String {
+        if let t = chatTitles[chatID], !t.isEmpty { return t }
+        if let d = dialogs.first(where: { $0.chatID == chatID }), !d.title.isEmpty { return d.title }
+        return fallback
+    }
+
+    /// 拉一次会话详情，把真实标题/头像写回（群资料页、聊天页顶栏都会用到）
+    func loadChatTitle(chatID: Int) {
+        if let t = chatTitles[chatID], !t.isEmpty { return }
+        Task {
+            guard let info = try? await Api.chatInfo(chatID: chatID) else { return }
+            await MainActor.run {
+                if !info.title.isEmpty {
+                    self.chatTitles[chatID] = info.title
+                    if let idx = self.dialogs.firstIndex(where: { $0.chatID == chatID }) {
+                        if self.dialogs[idx].title.isEmpty { self.dialogs[idx].title = info.title }
+                        if self.dialogs[idx].avatar.isEmpty { self.dialogs[idx].avatar = info.avatar }
+                        if info.memberCount > 0 { self.dialogs[idx].memberCount = info.memberCount }
+                    }
+                }
+                if !info.avatar.isEmpty, let idx = self.dialogs.firstIndex(where: { $0.chatID == chatID }) {
+                    self.dialogs[idx].avatar = info.avatar
+                }
+            }
+        }
+    }
+
     func enter(chatID: Int) {
         activeChatID = chatID
         if let idx = dialogs.firstIndex(where: { $0.chatID == chatID }) {

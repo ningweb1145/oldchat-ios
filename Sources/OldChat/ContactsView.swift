@@ -49,6 +49,7 @@ struct ContactsView: View {
                 }
             }
             .navigationBarHidden(true)
+        .nativeSwipeBack()
             .sheet(isPresented: $showSearch) { UserSearchView().environmentObject(store) }
             .sheet(isPresented: $showRequests) { NewFriendsView().environmentObject(store) }
         }

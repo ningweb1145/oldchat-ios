@@ -86,15 +86,25 @@ struct AuthView: View {
 
     private var brand: some View {
         VStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(LinearGradient(colors: [m.primary, m.tertiary],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 92, height: 92)
-                    .shadow(color: m.primary.opacity(0.32), radius: 22, y: 10)
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 36, weight: .regular))
-                    .foregroundColor(.white)
+            Group {
+                if let icon = AuthView.appLogo {
+                    Image(uiImage: icon)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 92, height: 92)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .shadow(color: Color.black.opacity(0.22), radius: 18, y: 9)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(LinearGradient(colors: [m.primary, m.tertiary],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 92, height: 92)
+                        Image(systemName: "bubble.left.and.bubble.right.fill")
+                            .font(.system(size: 36))
+                            .foregroundColor(.white)
+                    }
+                }
             }
             VStack(spacing: 3) {
                 Text("旧聊")
@@ -105,6 +115,15 @@ struct AuthView: View {
                     .foregroundColor(m.onSurfaceVariant)
             }
         }
+    }
+
+    /// bundle 里直接放的 Logo.png（不走 asset catalog，手工 bundle 没有 Assets.car）
+    static var appLogo: UIImage? {
+        if let img = UIImage(named: "Logo") { return img }
+        if let path = Bundle.main.path(forResource: "Logo", ofType: "png") {
+            return UIImage(contentsOfFile: path)
+        }
+        return nil
     }
 
     private var modeSwitch: some View {

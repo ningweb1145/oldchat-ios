@@ -112,8 +112,11 @@ enum Api {
         if !profile.signature.isEmpty { Prefs.signature = profile.signature }
         if !profile.email.isEmpty { Prefs.email = profile.email }
         if !profile.title.isEmpty { Prefs.userTitle = profile.title }
+        // coins / reputation_score 有时在顶层、有时在 user 内，两边都取
+        if profile.coins == 0 { profile.coins = r.firstInt("coins", "coin_balance") }
+        if profile.reputation == 0 { profile.reputation = r.firstInt("reputation_score", "reputation") }
         if profile.reputation > 0 { Prefs.reputation = profile.reputation }
-        if profile.coins > 0 { Prefs.coins = profile.coins }
+        if r["coins"] != nil || profile.coins > 0 { Prefs.coins = profile.coins }
         return profile
     }
 

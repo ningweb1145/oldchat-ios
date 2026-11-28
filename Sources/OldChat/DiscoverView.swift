@@ -15,7 +15,7 @@ struct DiscoverView: View {
                     Text("发现")
                         .font(.system(size: 32, weight: .bold))
                         .foregroundColor(m.onSurface)
-                    Text("朋友圈、表情与主题")
+                    Text("朋友圈、表情广场")
                         .font(.system(size: 11.5))
                         .foregroundColor(m.onSurfaceVariant)
                 }
@@ -32,15 +32,15 @@ struct DiscoverView: View {
                         }
                         .buttonStyle(PressStyle())
 
-                        Button { showEmoji = true } label: {
+                        Button { showThemes = true } label: {
                             entry(icon: "face.smiling", title: "表情广场",
-                                  subtitle: "收藏、发布自定义表情", tint: m.tertiary)
+                                  subtitle: "发布、收藏聊天里的小图", tint: m.tertiary)
                         }
                         .buttonStyle(PressStyle())
 
-                        Button { showThemes = true } label: {
-                            entry(icon: "paintpalette", title: "主题市场",
-                                  subtitle: "下载别人做的界面主题", tint: m.secondary)
+                        Button { showEmoji = true } label: {
+                            entry(icon: "square.grid.2x2", title: "我的表情",
+                                  subtitle: "自己上传的表情包", tint: m.secondary)
                         }
                         .buttonStyle(PressStyle())
 
@@ -84,8 +84,9 @@ struct DiscoverView: View {
                 }
             }
             .navigationBarHidden(true)
+        .nativeSwipeBack()
             .sheet(isPresented: $showEmoji) { EmojiView().environmentObject(store) }
-            .sheet(isPresented: $showThemes) { ThemeMarketView() }
+            .sheet(isPresented: $showThemes) { EmojiPlazaView() }
         }
         .navigationViewStyle(StackNavigationViewStyle())
         .onAppear {

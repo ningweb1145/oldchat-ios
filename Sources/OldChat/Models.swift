@@ -52,7 +52,9 @@ struct Dialog: Identifiable, Equatable {
 
     var id: Int { chatID }
     var isGroup: Bool { type == 2 }
-    var initials: String { title.isEmpty ? "#" : String(title.prefix(1)) }
+    /// 列表用：服务端没给标题时不硬造名字，交给详情页补
+    var displayTitle: String { title.isEmpty ? "会话 \(chatID)" : title }
+    var initials: String { displayTitle.isEmpty ? "#" : String(displayTitle.prefix(1)) }
     var tint: Color { Palette.forID(chatID) }
 
     static func from(_ raw: [String: Any]) -> Dialog? {
@@ -62,12 +64,9 @@ struct Dialog: Identifiable, Equatable {
         let kind = raw.firstInt("type", "chat_type")
         return Dialog(chatID: cid,
                       type: kind == 0 ? 1 : kind,
-                      title: {
-                          let t = raw.firstString("title", "name")
-                          return t.isEmpty ? "会话 \(cid)" : t
-                      }(),
+                      title: raw.firstString("title", "name"),
                       avatar: raw.firstString("avatar_url", "avatar"),
-                      preview: sanitize(raw.firstString("last_preview", "preview")),
+                      preview: TextPreview.of(raw.firstString("last_preview", "preview")),
                       activity: Date(timeIntervalSince1970: ms > 1_000_000_000_000 ? ms / 1000 : ms),
                       unread: raw.i("unread"),
                       mentions: raw.i("mentions"),
@@ -77,9 +76,7 @@ struct Dialog: Identifiable, Equatable {
                       memberCount: raw.firstInt("member_count", "members"))
     }
 
-    private static func sanitize(_ s: String) -> String {
-        s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+
 }
 
 struct Friend: Identifiable, Equatable {
@@ -96,14 +93,22 @@ struct Friend: Identifiable, Equatable {
     var tint: Color { Palette.forID(uid) }
 
     static func from(_ raw: [String: Any]) -> Friend? {
-        let uid = raw.firstInt("uid", "user_id", "id")
+        // friends.list 的一项形如
+        // {"user":{"user_id":10001,"nickname":"…","avatar_url":"ocmedia://pub/53/orig"},
+        //  "chat_id":9,"remark":"…","is_online":true}
+        // 老版本是扁平结构，两种都认；之前只读顶层 uid，导致好友列表恒为 0。
+        let user = raw.o("user") ?? [:]
+        var uid = user.firstInt("uid", "user_id", "id")
+        if uid == 0 { uid = raw.firstInt("uid", "user_id", "friend_user_id", "id") }
         guard uid > 0 else { return nil }
+        let nickname = user.firstString("nickname", "display_name", "name")
+        let avatar = user.firstString("avatar_url", "avatar")
         return Friend(uid: uid,
-                      username: raw.firstString("username"),
-                      nickname: raw.firstString("nickname", "display_name", "name"),
-                      remark: raw.firstString("remark", "alias"),
-                      avatar: raw.firstString("avatar_url", "avatar"),
-                      online: raw.b("online"))
+                      username: user.firstString("username").isEmpty ? raw.firstString("username") : user.firstString("username"),
+                      nickname: nickname.isEmpty ? raw.firstString("nickname", "display_name", "name") : nickname,
+                      remark: raw.firstString("remark", "remark_name", "alias"),
+                      avatar: avatar.isEmpty ? raw.firstString("avatar_url", "avatar") : avatar,
+                      online: raw.b("is_online") || user.b("is_online") || raw.b("online"))
     }
 }
 
@@ -182,14 +187,20 @@ struct Message: Identifiable, Equatable {
         return body
     }
 
+    /// 转发聊天记录：body 是 `[[OC_FWD_V1]]{"title":"…","items":[…]}`（官方 APK 的打包格式）
+    var forward: ForwardBundle? { ForwardBundle.parse(body) }
+    var isForward: Bool { forward != nil }
+
     var previewText: String {
         if deleted { return "[消息已撤回]" }
+        if let f = forward { return f.previewLine }
         switch type {
         case 2: return "[图片]"
         case 3: return voiceText.isEmpty ? "[语音]" : "[语音] \(voiceText)"
         case 4: return "[文件] \(body)"
         case 5: return "[红包]"
         case 6: return displayText
+        case 7: return "[聊天记录]"
         default:
             if let q = quoted { return "引用 \(q.name)：\(q.text)" }
             return displayText
@@ -197,28 +208,56 @@ struct Message: Identifiable, Equatable {
     }
 
     static func from(_ raw: [String: Any], chatID: Int, myUID: Int, type chatType: String) -> Message? {
-        let seq = raw.firstInt("seq", "message_id", "id")
+        var seq = raw.firstInt("seq", "message_id", "id")
+        // 有的接口把主键给成 `src`/`id` 字符串："1:4352"（chat_id:seq）
+        if seq == 0 {
+            for key in ["src", "id", "msg_id"] {
+                let text = jsonString(raw[key])
+                if let tail = text.split(separator: ":").last, let n = Int(tail) { seq = n; break }
+            }
+        }
         guard seq > 0 else { return nil }
         let cid = raw.firstInt("chat_id") == 0 ? chatID : raw.firstInt("chat_id")
-        let sender = raw.o("sender") ?? [:]
-        let senderID = raw.firstInt("sender_id") == 0
-            ? sender.firstInt("uid", "user_id", "id")
-            : raw.firstInt("sender_id")
-        let created = jsonDouble(raw["created_at"]) ?? jsonDouble(raw["ts"]) ?? 0
+        let senderObj = raw.o("sender") ?? [:]
+        let senderText = jsonString(raw["sender"])
+        var senderID = raw.firstInt("sender_id", "from_uid")
+        if senderID == 0 { senderID = senderObj.firstInt("uid", "user_id", "id") }
+        var senderName = senderObj.firstString("nickname", "display_name", "username", "name")
+        if senderName.isEmpty { senderName = senderText }
+        if senderName.isEmpty { senderName = raw.firstString("sender_name", "from_name") }
+        var senderAvatar = senderObj.firstString("avatar_url", "avatar")
+        if senderAvatar.isEmpty { senderAvatar = raw.firstString("avatar", "from_avatar", "sender_avatar") }
+        let created = jsonDouble(raw["created_at"]) ?? jsonDouble(raw["time"])
+            ?? jsonDouble(raw["ts"]) ?? jsonDouble(raw["timestamp"]) ?? 0
         let ext = raw.o("ext") ?? [:]
         let extra = ext.o("extra") ?? [:]
+        // type 有时是数字（1/2/3…），有时是字符串（text/image/voice…）
+        var kind = raw.i("type")
+        if kind == 0 {
+            switch raw.firstString("msg_type", "message_type").lowercased() {
+            case "text": kind = 1
+            case "image", "photo": kind = 2
+            case "voice", "audio": kind = 3
+            case "resource", "file": kind = 4
+            case "red_packet", "redpacket": kind = 5
+            case "system": kind = 6
+            case "forward": kind = 7
+            default: kind = 1
+            }
+        }
+        let media = raw.firstInt("media_id", "media")
         return Message(chatID: cid,
                        seq: seq,
                        senderID: senderID,
-                       senderName: sender.firstString("nickname", "display_name", "username", "name"),
-                       senderAvatar: sender.firstString("avatar_url", "avatar"),
-                       type: raw.i("type") == 0 ? 1 : raw.i("type"),
+                       senderName: senderName,
+                       senderAvatar: senderAvatar,
+                       type: kind,
                        body: raw.firstString("body", "text"),
-                       mediaID: raw.firstInt("media_id", "media"),
-                       deleted: raw.b("deleted"),
+                       mediaID: media,
+                       deleted: raw.b("deleted") || raw.firstString("msg_type") == "recall",
                        mine: senderID == myUID && myUID > 0,
                        createdAt: Date(timeIntervalSince1970: created > 0 ? (created > 1_000_000_000_000 ? created / 1000 : created) : Date().timeIntervalSince1970),
-                       durationMS: extra.firstInt("duration_ms"))
+                       durationMS: extra.firstInt("duration_ms", "duration"))
     }
 }
 
@@ -226,6 +265,175 @@ struct QuoteInfo: Equatable {
     var name: String
     var text: String
     var uid: Int
+}
+
+// MARK: - 正文清洗 / 转发包
+
+/// 会话列表的 last_preview 可能是纯文本、引用 JSON，也可能是转发包，
+/// 直接显示会把一整段 JSON 摊在列表里。
+enum TextPreview {
+    static func of(_ raw: String) -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        if text.hasPrefix("[[OC_FWD_V1]]") {
+            if let f = ForwardBundle.parse(text) { return f.previewLine }
+            return "[聊天记录]"
+        }
+        guard text.hasPrefix("{"), let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return oneLine(text)
+        }
+        if obj["forward_v2"] != nil || obj["forward"] != nil { return "[聊天记录]" }
+        if let quote = obj["quote"] as? [String: Any] {
+            let inner = jsonString(quote["text"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = jsonString(obj["text"]).isEmpty ? jsonString(obj["body"]) : jsonString(obj["text"])
+            if inner.isEmpty { return oneLine(body).isEmpty ? "[引用消息]" : oneLine(body) }
+            return oneLine("[引用] " + inner)
+        }
+        let body = jsonString(obj["text"]).isEmpty ? jsonString(obj["body"]) : jsonString(obj["text"])
+        if !body.isEmpty { return oneLine(body) }
+        return "[消息]"
+    }
+
+    static func oneLine(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+struct ForwardItem: Identifiable, Equatable {
+    var id: String = UUID().uuidString
+    var src: String = ""
+    var sender: String = ""
+    var avatar: String = ""
+    var time: Date = Date()
+    var type: String = "text"
+    var body: String = ""
+    var mediaID: Int = 0
+    var mediaURL: String = ""
+    var durationMS: Int = 0
+
+    /// 条目正文本身也可能是引用 JSON
+    var displayText: String {
+        let clean = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.hasPrefix("{"), let data = clean.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return clean }
+        if let t = obj["text"] as? String, !t.isEmpty { return t }
+        if let b = obj["body"] as? String, !b.isEmpty { return b }
+        return clean
+    }
+
+    var summary: String {
+        switch type.lowercased() {
+        case "image", "photo": return "[图片]"
+        case "voice", "audio": return "[语音]"
+        case "video": return "[视频]"
+        case "resource", "file": return "[文件] " + displayText
+        default:
+            let t = displayText
+            return t.isEmpty ? "[消息]" : t
+        }
+    }
+
+    static func from(_ raw: [String: Any]) -> ForwardItem? {
+        var item = ForwardItem()
+        item.id = UUID().uuidString
+        item.src = raw.firstString("src", "id")
+        item.sender = raw.firstString("sender", "sender_name", "name")
+        item.avatar = raw.firstString("avatar", "avatar_url")
+        let ms = jsonDouble(raw["time"]) ?? jsonDouble(raw["created_at"]) ?? 0
+        item.time = Date(timeIntervalSince1970: ms > 1_000_000_000_000 ? ms / 1000 : ms)
+        item.type = raw.firstString("type", "msg_type").isEmpty ? "text" : raw.firstString("type", "msg_type")
+        item.body = raw.firstString("body", "text")
+        item.mediaID = raw.firstInt("media_id", "media")
+        item.mediaURL = raw.firstString("media_url", "url")
+        item.durationMS = raw.firstInt("duration_ms", "duration")
+        return item
+    }
+
+    /// 序列化回服务端认识的格式
+    func toJSON() -> [String: Any] {
+        var out: [String: Any] = [
+            "src": src,
+            "sender": sender,
+            "avatar": avatar,
+            "time": Int(time.timeIntervalSince1970 * 1000),
+            "type": type,
+            "body": body,
+        ]
+        if mediaID > 0 { out["media_id"] = mediaID }
+        if !mediaURL.isEmpty { out["media_url"] = mediaURL }
+        if durationMS > 0 { out["duration_ms"] = durationMS }
+        return out
+    }
+}
+
+struct ForwardBundle: Equatable {
+    static let prefix = "[[OC_FWD_V1]]"
+
+    var title: String = "聊天记录"
+    var verified: Bool = false
+    var items: [ForwardItem] = []
+
+    var previewLine: String { "[聊天记录] \(title)" }
+
+    static func parse(_ raw: String) -> ForwardBundle? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var payload = ""
+        if text.hasPrefix(prefix) {
+            payload = String(text.dropFirst(prefix.count))
+        } else if text.hasPrefix("{"), let data = text.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            // 兼容 forward / forward_v2 两种信封
+            if let inner = obj["forward_v2"] as? [String: Any] { payload = jsonString(inner) }
+            else if let inner = obj["forward"] as? [String: Any] { payload = jsonString(inner) }
+            else { return nil }
+        } else {
+            return nil
+        }
+        guard let data = payload.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var bundle = ForwardBundle()
+        let title = jsonString(obj["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { bundle.title = title }
+        bundle.verified = jsonBool(obj["verified"]) ?? false
+        let list = (obj["items"] as? [[String: Any]]) ?? (obj["messages"] as? [[String: Any]]) ?? []
+        bundle.items = list.compactMap { ForwardItem.from($0) }
+        return bundle
+    }
+
+    func encoded() -> String {
+        let obj: [String: Any] = [
+            "title": title,
+            "verified": verified,
+            "items": items.map { $0.toJSON() },
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
+              let text = String(data: data, encoding: .utf8) else {
+            return prefix + "{\"title\":\"聊天记录\",\"items\":[]}"
+        }
+        return prefix + text
+    }
+
+    static func make(title: String, from messages: [Message], me: UserProfile) -> ForwardBundle {
+        var bundle = ForwardBundle()
+        bundle.title = title.isEmpty ? "聊天记录" : title
+        bundle.verified = false
+        bundle.items = messages.map { m in
+            var item = ForwardItem()
+            item.src = "\(m.chatID):\(m.seq)"
+            item.sender = m.mine ? (me.display.isEmpty ? "我" : me.display) : (m.senderName.isEmpty ? "成员" : m.senderName)
+            item.avatar = m.mine ? me.avatar : m.senderAvatar
+            item.time = m.createdAt
+            item.type = m.isImage ? "image" : (m.isVoice ? "voice" : (m.type == 4 ? "resource" : "text"))
+            item.body = m.isImage ? "" : m.displayText
+            item.mediaID = m.mediaID
+            return item
+        }
+        return bundle
+    }
+
 }
 
 enum Palette {

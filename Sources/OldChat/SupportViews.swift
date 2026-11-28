@@ -638,6 +638,7 @@ struct ForwardSheet: View {
 
     @State private var selected: Set<Int> = []
     @State private var sending = false
+    @State private var merge = true
 
     var body: some View {
         NavigationView {
@@ -654,7 +655,7 @@ struct ForwardSheet: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     Avatar(title: dialog.initials, tint: dialog.tint, size: 42, url: dialog.avatar)
-                                    Text(dialog.title)
+                                    Text(dialog.displayTitle)
                                         .font(.system(size: 14.5, weight: .medium))
                                         .foregroundColor(m.onSurface)
                                     Spacer()
@@ -672,10 +673,24 @@ struct ForwardSheet: View {
                     .padding(14)
                 }
 
-                M3Button(title: sending ? "发送中…" : "转发到 \(selected.count) 个会话",
-                         icon: "arrowshape.turn.up.right", fullWidth: true,
-                         enabled: !selected.isEmpty && !sending) { send() }
-                    .padding(16)
+                VStack(spacing: 12) {
+                    Toggle(isOn: $merge) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("合并为聊天记录")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundColor(m.onSurface)
+                            Text("收件人看到一张聊天记录卡片，点开是完整内容")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(m.onSurfaceVariant)
+                        }
+                    }
+                    .accentColor(m.primary)
+
+                    M3Button(title: sending ? "发送中…" : "转发到 \(selected.count) 个会话",
+                             icon: "arrowshape.turn.up.right", fullWidth: true,
+                             enabled: !selected.isEmpty && !sending) { send() }
+                }
+                .padding(16)
             }
             .background(m.surface.ignoresSafeArea())
             .navigationBarTitle("转发", displayMode: .inline)
@@ -686,10 +701,17 @@ struct ForwardSheet: View {
     private func send() {
         sending = true
         Task {
-            let count = try? await Api.forward(message, to: Array(selected))
+            var count = 0
+            if merge {
+                let title = store.title(for: message.chatID, fallback: "聊天记录")
+                let bundle = ForwardBundle.make(title: title, from: [message], me: store.me)
+                count = (try? await Api.forwardMerged(bundle: bundle, to: Array(selected))) ?? 0
+            } else {
+                count = (try? await Api.forward(message, to: Array(selected))) ?? 0
+            }
             await MainActor.run {
                 sending = false
-                store.show("已转发到 \(count ?? 0) 个会话")
+                store.show("已转发到 \(count) 个会话")
                 presentation.wrappedValue.dismiss()
             }
         }

@@ -22,6 +22,10 @@ struct ChatView: View {
     @State private var forwarding: Message?
     @State private var packet: String?
     @State private var viewer: String?
+    @State private var showAttach = false
+    @State private var keyboardUp = false
+    @State private var profileUID: Int?
+    @State private var openedForward: ForwardBundle?
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
@@ -72,12 +76,20 @@ struct ChatView: View {
         }
         .background(m.surface.ignoresSafeArea())
         .navigationBarHidden(true)
+        .nativeSwipeBack()
         .onAppear {
             store.enter(chatID: chatID)
             store.loadHistory(chatID: chatID)
+            store.loadChatTitle(chatID: chatID)
             markRead()
         }
         .onDisappear { store.leave(chatID: chatID) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardUp = false
+        }
         .sheet(isPresented: $showPhoto) {
             ImagePicker { image in
                 if let image {
@@ -131,6 +143,14 @@ struct ChatView: View {
                                        set: { viewer = $0?.id })) { ref in
             ImageViewer(url: ref.id)
         }
+        .sheet(item: Binding(get: { profileUID.map { IntRef(id: $0) } },
+                             set: { profileUID = $0?.id })) { ref in
+            MemberProfileSheet(uid: ref.id).environmentObject(store)
+        }
+        .sheet(item: Binding(get: { openedForward.map { ForwardRef(bundle: $0) } },
+                             set: { _ in openedForward = nil })) { ref in
+            ForwardDetailView(bundle: ref.bundle)
+        }
     }
 
     // MARK: 顶栏
@@ -150,11 +170,11 @@ struct ChatView: View {
             }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
+                Text(displayTitle)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(m.onSurface)
                     .lineLimit(1)
-                Text(isGroup ? "群聊 · 3 秒同步" : "私聊 · 3 秒同步")
+                Text(subtitle)
                     .font(.system(size: 10.5))
                     .foregroundColor(m.onSurfaceVariant)
             }
@@ -193,6 +213,18 @@ struct ChatView: View {
 
     // MARK: 消息
 
+    private var displayTitle: String {
+        store.title(for: chatID, fallback: title.isEmpty ? "会话 \(chatID)" : title)
+    }
+
+    private var subtitle: String {
+        if isGroup {
+            let count = store.dialogs.first(where: { $0.chatID == chatID })?.memberCount ?? 0
+            return count > 0 ? "群聊 · \(count) 位成员" : "群聊"
+        }
+        return "私聊"
+    }
+
     private func showTime(_ index: Int) -> Bool {
         guard index > 0 else { return true }
         return list[index].createdAt.timeIntervalSince(list[index - 1].createdAt) > 300
@@ -219,9 +251,14 @@ struct ChatView: View {
                 if message.mine {
                     Spacer(minLength: 46)
                 } else if previous?.senderID != message.senderID {
-                    Avatar(title: message.senderName.isEmpty ? "?" : String(message.senderName.prefix(1)),
-                           tint: Palette.forID(message.senderID), size: 34,
-                           url: message.senderAvatar)
+                    Button {
+                        if message.senderID > 0 { profileUID = message.senderID }
+                    } label: {
+                        Avatar(title: message.senderName.isEmpty ? "?" : String(message.senderName.prefix(1)),
+                               tint: Palette.forID(message.senderID), size: 34,
+                               url: message.senderAvatar)
+                    }
+                    .buttonStyle(PressStyle())
                 } else {
                     Color.clear.frame(width: 34, height: 1)
                 }
@@ -265,6 +302,10 @@ struct ChatView: View {
                 .padding(.vertical, 9)
                 .background(m.surfaceHigh)
                 .clipShape(RoundedRectangle(cornerRadius: M3Shape.medium, style: .continuous))
+        } else if let forward = message.forward {
+            ForwardCard(bundle: forward, mine: message.mine) {
+                openedForward = forward
+            }
         } else if message.isImage {
             MessageImage(chatID: message.chatID, mediaID: message.mediaID) { url in
                 viewer = url
@@ -326,11 +367,8 @@ struct ChatView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            Menu {
-                Button { showPhoto = true } label: { Label("相册", systemImage: "photo") }
-                Button { showFile = true } label: { Label("文件", systemImage: "doc") }
-                Button { showVoice = true } label: { Label("语音", systemImage: "waveform") }
-                Button { showRed = true } label: { Label("红包", systemImage: "envelope") }
+            Button {
+                showAttach = true
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 17, weight: .semibold))
@@ -339,6 +377,7 @@ struct ChatView: View {
                     .background(m.secondaryContainer)
                     .clipShape(Circle())
             }
+            .buttonStyle(PressStyle())
 
             TextField("发消息…", text: $text, onCommit: send)
                 .font(.system(size: 15))
@@ -346,6 +385,21 @@ struct ChatView: View {
                 .frame(minHeight: 42)
                 .background(m.surfaceHigh)
                 .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+
+            if keyboardUp && !canSend {
+                Button {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                    to: nil, from: nil, for: nil)
+                } label: {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(m.onSurfaceVariant)
+                        .frame(width: 42, height: 42)
+                        .background(m.surfaceHigh)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(PressStyle())
+            }
 
             Button(action: send) {
                 Image(systemName: "arrow.up")
@@ -357,6 +411,15 @@ struct ChatView: View {
             }
             .disabled(!canSend)
             .buttonStyle(PressStyle())
+        }
+        .actionSheet(isPresented: $showAttach) {
+            ActionSheet(title: Text("发送"), buttons: [
+                .default(Text("相册")) { showPhoto = true },
+                .default(Text("文件")) { showFile = true },
+                .default(Text("语音")) { showVoice = true },
+                .default(Text("红包")) { showRed = true },
+                .cancel(Text("取消")),
+            ])
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

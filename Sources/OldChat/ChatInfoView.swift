@@ -87,13 +87,20 @@ struct ChatInfoView: View {
         .onAppear(perform: load)
     }
 
+    /// 详情页标题：详情拿不到时用传入的会话名，但别把「会话 1」当人名
+    private var displayTitle: String {
+        if !info.title.isEmpty { return info.title }
+        if !fallbackTitle.isEmpty, !fallbackTitle.hasPrefix("会话 ") { return fallbackTitle }
+        return isGroup ? "群聊" : "私聊"
+    }
+
     // MARK: 卡片
 
     private var profileCard: some View {
         VStack(spacing: 10) {
-            Avatar(title: info.title.isEmpty ? fallbackTitle : String(info.title.prefix(1)),
+            Avatar(title: displayTitle.isEmpty ? "?" : String(displayTitle.prefix(1)),
                    tint: Palette.forID(chatID), size: 78, url: info.avatar)
-            Text(info.title.isEmpty ? fallbackTitle : info.title)
+            Text(displayTitle)
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(m.onSurface)
                 .multilineTextAlignment(.center)
@@ -316,10 +323,27 @@ struct ChatInfoView: View {
         loading = true
         Task {
             do {
-                let value = try await Api.chatInfo(chatID: chatID)
+                var value = try await Api.chatInfo(chatID: chatID)
+                // 私聊的 chat.ext 里往往没有 title，用对端资料补上，
+                // 否则页面标题只剩「会话 1」这种占位名
+                if !isGroup {
+                    let peer = value.peerID > 0 ? value.peerID
+                        : (store.dialogs.first(where: { $0.chatID == chatID })?.peerID ?? 0)
+                    if peer > 0 {
+                        value.peerID = peer
+                        if let u = try? await Api.user(uid: peer) {
+                            if !u.display.isEmpty { value.title = u.display }
+                            if value.avatar.isEmpty { value.avatar = u.avatar }
+                            await MainActor.run {
+                                store.chatTitles[chatID] = u.display
+                            }
+                        }
+                    }
+                }
                 await MainActor.run {
                     info = value
                     loading = false
+                    if !value.title.isEmpty { store.chatTitles[chatID] = value.title }
                 }
                 // 成员补一次资料，避免只有 uid
                 if value.isGroup, value.members.contains(where: { $0.nickname.isEmpty }) {
