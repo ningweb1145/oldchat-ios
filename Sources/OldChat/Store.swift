@@ -170,7 +170,8 @@ final class Store: ObservableObject {
                 self.friends = friends
             }
             await loadRequests()
-            await prefetchAvatars()
+            // 头像换址放到后台，别挡着界面先渲染
+            Task { await self.prefetchAvatars() }
         } catch {
             await MainActor.run { self.lastError = error.localizedDescription }
         }
@@ -319,7 +320,8 @@ final class Store: ObservableObject {
                     needsDialogs = true
                 case 8:
                     await loadRequests()
-            await prefetchAvatars()
+            // 头像换址放到后台，别挡着界面先渲染
+            Task { await self.prefetchAvatars() }
                 default:
                     needsDialogs = true
                 }
@@ -375,7 +377,7 @@ final class Store: ObservableObject {
     func loadChatTitle(chatID: Int) {
         if let t = chatTitles[chatID], !t.isEmpty { return }
         Task {
-            guard let info = try? await Api.chatInfo(chatID: chatID) else { return }
+            guard let info = try? await Api.chatInfo(chatID: chatID, withMembers: false) else { return }
             await MainActor.run {
                 if !info.title.isEmpty {
                     self.chatTitles[chatID] = info.title
@@ -410,7 +412,6 @@ final class Store: ObservableObject {
             do {
                 let list = try await Api.history(chatID: chatID, before: before, limit: limit)
                 let avatars = list.map { $0.senderAvatar }
-                await MediaResolver.shared.prefetch(avatars)
                 await MainActor.run {
                     if before == 0 {
                         self.messages[chatID] = list
@@ -420,6 +421,8 @@ final class Store: ObservableObject {
                         self.messages[chatID] = (fresh + (self.messages[chatID] ?? [])).sorted { $0.seq < $1.seq }
                     }
                 }
+                // 先把消息画出来，头像地址在后台换
+                Task { await MediaResolver.shared.prefetch(avatars) }
             } catch {
                 await MainActor.run { self.show(error.localizedDescription) }
             }

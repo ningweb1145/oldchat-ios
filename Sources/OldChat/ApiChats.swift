@@ -4,12 +4,12 @@ import Foundation
 
 extension Api {
 
-    static func chatInfo(chatID: Int) async throws -> ChatInfo {
+    static func chatInfo(chatID: Int, withMembers: Bool = true) async throws -> ChatInfo {
         let r = try await Rpc.shared.call("chats.getInfo", ["chat_id": chatID], token: Prefs.token)
         var info = ChatInfo.from(r)
         if info.chatID == 0 { info.chatID = chatID }
         // getInfo 只回 member_count，成员要单独走 chat.members.diff
-        if info.isGroup && info.members.count < max(info.memberCount, 1) {
+        if withMembers && info.isGroup && info.members.count < max(info.memberCount, 1) {
             if let full = try? await fullMembers(chatID: chatID) {
                 if !full.isEmpty { info.members = full }
             }
