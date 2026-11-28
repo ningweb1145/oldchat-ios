@@ -2,87 +2,66 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
-
-    <key>CFBundleDisplayName</key>
-    <string>旧聊</string>
-
-    <key>CFBundleExecutable</key>
-    <string>OldChat</string>
-
-    <key>CFBundleIdentifier</key>
-    <string>oldchat.cn.mcl.ios</string>
-
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-
-    <key>CFBundleName</key>
-    <string>旧聊</string>
-
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-
-    <key>CFBundleShortVersionString</key>
-    <string>2.2.0</string>
-
-    <key>CFBundleVersion</key>
-    <string>12</string>
-
-    <key>LSRequiresIPhoneOS</key>
-    <true/>
-
-    <key>NSPhotoLibraryUsageDescription</key>
-    <string>从相册选择图片，发送到聊天或发朋友圈。</string>
-
-    <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>把聊天里保存的图片存到相册。</string>
-
-    <key>NSMicrophoneUsageDescription</key>
-    <string>录制语音消息。</string>
-
-    <key>NSCameraUsageDescription</key>
-    <string>拍摄照片并发送。</string>
-
-    <key>UIBackgroundModes</key>
-    <array>
-        <string>audio</string>
-    </array>
-
-    <key>CFBundleIcons</key>
-    <dict>
-        <key>CFBundlePrimaryIcon</key>
-        <dict>
-            <key>CFBundleIconFiles</key>
-            <array>
-                <string>Icon</string>
-                <string>Icon-20</string>
-                <string>Icon-29</string>
-                <string>Icon-40</string>
-                <string>Icon-60</string>
-            </array>
-        </dict>
-    </dict>
-
-    <key>MinimumOSVersion</key>
-    <string>14.0</string>
-
-    <!-- 服务端是明文 HTTP，WS 也是 ws://，不放开 ATS 连握手都过不去 -->
-    <key>NSAppTransportSecurity</key>
-    <dict>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
-    </dict>
-
-    <key>UILaunchScreen</key>
-    <dict/>
-
-    <key>UISupportedInterfaceOrientations</key>
-    <array>
-        <string>UIInterfaceOrientationPortrait</string>
-    </array>
-
-    <key>UIUserInterfaceStyle</key>
-    <string>Automatic</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>旧聊</string>
+	<key>CFBundleExecutable</key>
+	<string>OldChat</string>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>Icon</string>
+				<string>Icon-20</string>
+				<string>Icon-29</string>
+				<string>Icon-40</string>
+				<string>Icon-60</string>
+			</array>
+		</dict>
+	</dict>
+	<key>CFBundleIdentifier</key>
+	<string>oldchat.cn.mcl.ios</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>旧聊</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.2.1</string>
+	<key>CFBundleVersion</key>
+	<string>13</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>MinimumOSVersion</key>
+	<string>14.0</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>拍摄照片并发送。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>录制语音消息。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>把聊天里保存的图片存到相册。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>从相册选择图片，发送到聊天或发朋友圈。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UIUserInterfaceStyle</key>
+	<string>Automatic</string>
 </dict>
 </plist>
