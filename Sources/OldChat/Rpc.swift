@@ -42,6 +42,8 @@ enum RpcError: LocalizedError {
         case "INVALID_CREDENTIALS": return "用户名或密码不正确"
         case "USER_NOT_FOUND": return "用户不存在"
         case "PERMISSION_DENIED": return "没有权限"
+        case "UNKNOWN_METHOD": return "这个功能在当前服务端版本上没有开启"
+        case "INVALID_ARGUMENT", "INVALID_PARAMS": return "参数不对，检查一下填的内容"
         case "NOT_MEMBER": return "你不在这个群里"
         case "FLOOD_WAIT": return "操作太频繁"
         case "SESSION_REQUIRED", "REPLAY_DETECTED": return "加密会话已过期，正在重连"

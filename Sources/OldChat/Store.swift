@@ -15,6 +15,7 @@ final class Store: ObservableObject {
     @Published var messages: [Int: [Message]] = [:]
     @Published var friendRequests: [FriendRequest] = []
     @Published var moments: [Moment] = []
+    @Published var momentsError: String = ""
     @Published var announcement: Bootstrap.Announcement?
     @Published var loading = false
     @Published var toast: String?
@@ -438,6 +439,7 @@ final class Store: ObservableObject {
         do {
             let list = try await Api.momentsFeed(beforeID: before)
             await MainActor.run {
+                self.momentsError = ""
                 if before == 0 {
                     self.moments = list
                 } else {
@@ -446,7 +448,10 @@ final class Store: ObservableObject {
                 }
             }
         } catch {
-            await MainActor.run { self.lastError = error.localizedDescription }
+            await MainActor.run {
+                self.lastError = error.localizedDescription
+                self.momentsError = error.localizedDescription
+            }
         }
     }
 

@@ -134,7 +134,7 @@ struct MomentsView: View {
                 LazyVStack(spacing: 10) {
                     if store.moments.isEmpty {
                         EmptyHint(icon: "photo.on.rectangle.angled",
-                                  text: "还没有动态\n发一条，让朋友看看",
+                                  text: store.momentsError.isEmpty ? "还没有动态\n发一条，让朋友看看" : store.momentsError,
                                   actionTitle: "发朋友圈",
                                   action: { showCompose = true })
                     } else {
