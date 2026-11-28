@@ -1,0 +1,165 @@
+import SwiftUI
+
+struct LoginView: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var username = Prefs.username
+    @State private var password = ""
+    @State private var nickname = ""
+    @State private var register = false
+    @State private var showServer = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                Spacer().frame(height: 54)
+
+                brand
+
+                VStack(spacing: 0) {
+                    field(icon: "person", placeholder: "用户名", text: $username, secure: false)
+                    divider
+                    field(icon: "lock", placeholder: "密码", text: $password, secure: true)
+                    if register {
+                        divider
+                        field(icon: "textformat", placeholder: "昵称（可留空）", text: $nickname, secure: false)
+                    }
+                }
+                .cardStyle(scheme)
+                .padding(.horizontal, 22)
+
+                Button {
+                    store.login(username: username, password: password,
+                                register: register, nickname: nickname)
+                } label: {
+                    HStack {
+                        if store.loading { ProgressView().progressViewStyle(.circular).foregroundColor(.white) }
+                        Text(store.loading ? "请稍候…" : (register ? "注册并登录" : "登录"))
+                            .font(.system(size: 15.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(Theme.accent)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+                .disabled(store.loading)
+                .padding(.horizontal, 22)
+
+                HStack(spacing: 18) {
+                    Button(register ? "已有账号？去登录" : "没有账号？注册一个") {
+                        withAnimation(.easeOut(duration: 0.2)) { register.toggle() }
+                    }
+                    Button("服务器") { showServer = true }
+                }
+                .font(.system(size: 13.5))
+                .foregroundColor(Theme.sub(scheme))
+
+                Spacer(minLength: 40)
+            }
+        }
+        .background(Theme.bg(scheme).ignoresSafeArea())
+        .sheet(isPresented: $showServer) {
+            ServerView()
+                .environmentObject(store)
+        }
+    }
+
+    private var brand: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.72)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 84, height: 84)
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 34, weight: .regular))
+                    .foregroundColor(.white.opacity(0.94))
+            }
+            Text("旧聊")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundColor(Theme.text(scheme))
+            Text(register ? "创建一个新账号" : "登录后继续聊天")
+                .font(.system(size: 13))
+                .foregroundColor(Theme.sub(scheme))
+        }
+        .padding(.bottom, 8)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Theme.line(scheme)).frame(height: 1).padding(.leading, 46)
+    }
+
+    private func field(icon: String, placeholder: String, text: Binding<String>, secure: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14))
+                .foregroundColor(Theme.sub(scheme))
+                .frame(width: 22)
+            if secure {
+                SecureField(placeholder, text: text)
+                    .font(.system(size: 15))
+            } else {
+                TextField(placeholder, text: text)
+                    .font(.system(size: 15))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+}
+
+/// 服务器地址：只在登录页和设置里出现，改完要重建加密会话
+struct ServerView: View {
+    @Environment(\.presentationMode) private var presentation
+    @EnvironmentObject private var store: Store
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var text = Prefs.baseHost
+    @State private var manual = Prefs.manualBase
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("服务器地址")) {
+                    TextField("http://…", text: $text)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .keyboardType(.URL)
+                }
+                Section(footer: Text("留空或关闭手动，会使用分发节点 bootstrap.json 下发的地址（当前默认 \(Prefs.fallbackBase.absoluteString)）。")) {
+                    Toggle("手动指定", isOn: $manual)
+                }
+                Section {
+                    Button("恢复默认") {
+                        text = Prefs.fallbackBase.absoluteString
+                        manual = false
+                    }
+                }
+            }
+            .navigationBarTitle("服务器", displayMode: .inline)
+            .navigationBarItems(
+                leading: Button("取消") { presentation.wrappedValue.dismiss() },
+                trailing: Button("保存") { save() }.disabled(text.isEmpty)
+            )
+        }
+    }
+
+    private func save() {
+        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.hasPrefix("http://"), !value.hasPrefix("https://") {
+            value = "http://" + value
+        }
+        Prefs.baseHost = value
+        Prefs.manualBase = manual
+        Rpc.shared.setBase(Prefs.baseURL)
+        Live.shared.stop()
+        if Prefs.loggedIn { Live.shared.start() }
+        store.show("已切换服务器")
+        presentation.wrappedValue.dismiss()
+    }
+}

@@ -1,0 +1,94 @@
+name: Build iOS IPA
+
+# 不使用 xtool：macOS runner 上未签名的 arm64 二进制会被内核直接 Killed: 9。
+# 这里直接用 Xcode 自带的 swiftc 编译成 iOS 可执行文件，再手工组 app bundle 打 ipa，
+# 全流程可控、日志清晰，不需要 Apple 账号和证书（产物是未签名 ipa）。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "Sources/**"
+      - "Info.plist"
+      - ".github/workflows/build-ios.yml"
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境信息
+        run: |
+          xcodebuild -version
+          swift --version
+          echo "SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "ARCH: $(uname -m)"
+
+      - name: 编译
+        run: |
+          set -o pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK path: $SDK"
+          mkdir -p build
+          xcrun --sdk iphoneos swiftc \
+            -sdk "$SDK" \
+            -target arm64-apple-ios14.0 \
+            -swift-version 5 \
+            -O -whole-module-optimization \
+            -parse-as-library \
+            -module-name OldChat \
+            -o build/OldChat \
+            $(find Sources/OldChat -name '*.swift' | sort) 2>&1 | tee build.log
+          echo "=== 编译完成 ==="
+          ls -lh build/OldChat
+          file build/OldChat
+
+      - name: 组 app 并打 ipa
+        run: |
+          set -euo pipefail
+          APP="build/Payload/OldChat.app"
+          rm -rf build/Payload
+          mkdir -p "$APP"
+          cp build/OldChat "$APP/OldChat"
+          cp Info.plist "$APP/Info.plist"
+          cp Resources/AppIcon/*.png "$APP/"
+          plutil -convert binary1 "$APP/Info.plist"
+          # ad-hoc 签名，安装时 Sideloadly/AltStore 会重签
+          codesign --force --deep --sign - "$APP" || echo "codesign 跳过"
+          codesign -dv "$APP" 2>&1 | head -5 || true
+          cd build
+          zip -qry OldChat.ipa Payload
+          ls -lh OldChat.ipa
+          echo "== ipa 内容 =="
+          unzip -l OldChat.ipa | head -15
+
+      - name: 校验最低系统版本
+        if: always()
+        run: |
+          IPA=$(ls build/*.ipa 2>/dev/null | head -1)
+          [ -n "$IPA" ] || exit 0
+          rm -rf /tmp/ipa && mkdir -p /tmp/ipa
+          unzip -o -q "$IPA" -d /tmp/ipa
+          INFO="/tmp/ipa/Payload/OldChat.app/Info.plist"
+          echo "== 打包结果 =="
+          plutil -p "$INFO" | grep -E '"MinimumOSVersion"|"CFBundleIdentifier"|"CFBundleShortVersionString"|"CFBundleExecutable"' || true
+          otool -l "/tmp/ipa/Payload/OldChat.app/OldChat" | grep -A4 LC_BUILD_VERSION | head -12 || true
+          echo "== 图标 =="
+          ls -1 "/tmp/ipa/Payload/OldChat.app" | grep -i "^Icon" || echo "缺少图标！"
+
+      - name: 上传 ipa
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldChat-ios
+          path: build/*.ipa
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: 失败日志
+        if: failure()
+        run: tail -n 150 build.log || true
