@@ -817,16 +817,49 @@ extension URLSession {
 final class ImageCache {
     static let shared = ImageCache()
     private let cache = NSCache<NSString, UIImage>()
+    /// key → 这张图解压后占的字节数。NSCache 淘汰不给回调，所以这里只用于
+    /// “设置页显示占了多少 / 有没有超预算”，超预算就整块清掉，不跟着猜。
+    private var costs: [String: Int] = [:]
+    private let lock = NSLock()
+    private let budget = 64 * 1024 * 1024
 
     private init() {
-        cache.countLimit = 120
-        cache.totalCostLimit = 64 * 1024 * 1024
+        cache.countLimit = 240
+        cache.totalCostLimit = budget
     }
 
     func cached(_ key: String) -> UIImage? { cache.object(forKey: key as NSString) }
 
+    /// 图片没压缩，按 RGBA 估算：宽 × 高 × 4
+    private static func cost(of image: UIImage) -> Int {
+        let w = Int(image.size.width * image.scale)
+        let h = Int(image.size.height * image.scale)
+        return max(w * h * 4, 1024)
+    }
+
+    var memoryBytes: Int {
+        lock.lock(); defer { lock.unlock() }
+        return costs.values.reduce(0, +)
+    }
+
     func store(_ image: UIImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString, cost: 1024 * 1024)
+        let cost = Self.cost(of: image)
+        cache.setObject(image, forKey: key as NSString, cost: cost)
+        lock.lock()
+        costs[key] = cost
+        let total = costs.values.reduce(0, +)
+        lock.unlock()
+        guard total > budget else { return }
+        // 超预算整块清空，再把刚放进去的这张补回来
+        cache.removeAllObjects()
+        lock.lock(); costs.removeAll(); lock.unlock()
+        cache.setObject(image, forKey: key as NSString, cost: cost)
+        lock.lock(); costs[key] = cost; lock.unlock()
+    }
+
+    func clear() {
+        cache.removeAllObjects()
+        lock.lock(); costs.removeAll(); lock.unlock()
     }
 
     func load(_ url: String) async -> UIImage? {
