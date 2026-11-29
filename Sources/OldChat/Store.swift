@@ -559,7 +559,8 @@ final class Store: ObservableObject {
     }
 
     func send(_ text: String, to chatID: Int, quote: QuoteInfo? = nil) {
-        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 先把输入法留下的 U+FFFC 空框之类清掉，再判空
+        let body = TextClean.of(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         let encoded = Rich.encode(text: body, quote: quote)
         Task {

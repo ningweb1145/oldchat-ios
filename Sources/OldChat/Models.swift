@@ -256,7 +256,7 @@ struct Message: Identifiable, Equatable {
         for key in ["quote", "reply", "thumb", "reference"] {
             guard let raw = rich[key] as? [String: Any] else { continue }
             let name = raw.firstString("from_name", "name", "nickname")
-            let text = raw.firstString("text", "content", "body")
+            let text = TextClean.of(raw.firstString("text", "content", "body"))
             if name.isEmpty && text.isEmpty { continue }
             // 官方信封里带 `id: "chat_id:seq"`，没有的话用 chat_id + seq 自己拼，
             // 少一个字段就永远点不回原消息（安卓端也有这个兜底）。
@@ -282,9 +282,9 @@ struct Message: Identifiable, Equatable {
     /// 去掉信封后的可读正文
     var displayText: String {
         let obj = rich
-        if let t = obj["text"] as? String, !t.isEmpty { return t }
-        if let t = obj["content"] as? String, !t.isEmpty { return t }
-        return body
+        if let t = obj["text"] as? String, !t.isEmpty { return TextClean.of(t) }
+        if let t = obj["content"] as? String, !t.isEmpty { return TextClean.of(t) }
+        return TextClean.of(body)
     }
 
     /// 转发聊天记录：body 是 `[[OC_FWD_V1]]{"title":"…","items":[…]}`（官方 APK 的打包格式）
@@ -404,6 +404,21 @@ struct QuoteInfo: Equatable {
         case "system": return "info.circle"
         default: return "text.quote"
         }
+    }
+}
+
+/// 有些输入法（尤其三方中文键盘）会把还没上屏的组合文本写成 U+FFFC，
+/// 显示出来就是一个 ￼ 空框；零宽空格/零宽不换行空格同理。
+/// 发送前和渲染前都清一遍，别让每条消息尾巴挂个小方块。
+enum TextClean {
+    static func of(_ text: String) -> String {
+        guard text.contains("\u{FFFC}") || text.contains("\u{200B}") || text.contains("\u{FEFF}") else {
+            return text
+        }
+        return text
+            .replacingOccurrences(of: "\u{FFFC}", with: "")
+            .replacingOccurrences(of: "\u{200B}", with: "")
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
     }
 }
 

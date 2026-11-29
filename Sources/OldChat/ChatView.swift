@@ -660,7 +660,7 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !TextClean.of(text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {
