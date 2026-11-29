@@ -1,0 +1,15 @@
+# 构建产物
+build/
+*.ipa
+*.app
+*.dSYM
+build.log
+
+# Xcode
+*.xcuserstate
+xcuserdata/
+DerivedData/
+*.xcworkspace/xcshareddata/
+
+# macOS
+.DS_Store

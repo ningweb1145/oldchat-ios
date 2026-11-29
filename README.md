@@ -1,28 +1,133 @@
-# 旧聊 iOS 原生版 2.0
+# 旧聊 iOS
 
-按 `旧聊_1.0.28-dev.apk` 逆向后重写的 SwiftUI 客户端，协议与服务端完全一致；界面为独立的 Material 3 Expressive 实现。
+旧聊的 iOS 原生客户端，用 SwiftUI 从零重写，界面是独立的 Material 3 Expressive 实现，不依赖任何三方 UI 库。协议与服务端（Android 1.0.40-dev）完全一致。
 
-- 包名 `oldchat.cn.mcl.ios`　显示名「旧聊」　最低 iOS 14.0
-- 传输层：Noise_NK_25519_ChaChaPoly_SHA256（prologue `ocnext-v3`），26 字节帧头 + ChaCha20-Poly1305
-- 接口：`POST /v3/rpc` 批量 RPC、`WS /v3/ws` 实时事件、`GET /v3/keys` 公钥、`bootstrap.json` 分发
-- 地址：默认入口 `http://oc.mcl0.cn`（分发节点），启动时读 bootstrap.json 拿到真正的接口地址；两者混用会 404，代码里已做自动解析与 404 重试
+- 包名 `oldchat.cn.mcl.ios` · 显示名「旧聊」 · 最低 iOS 14.0 · 当前版本 2.3.1 (23)
+- 纯 Swift，无 CocoaPods / SPM 依赖，`swiftc` 直编，仓库自带 GitHub Actions 出未签名 ipa
+- 约 14,700 行，44 个源文件
 
-## 2.0 能力
+> 本仓库只包含客户端。服务端接口说明见 [`docs/API.md`](docs/API.md)。
 
-- **Material 3 Expressive**：动态种子色生成整套色板（主色 / 容器 / 表面层级 / 描边），默认蓝色；外观页可换 11 种预设色、拖动色相自定义、切换跟随系统 / 浅色 / 深色
-- **悬浮底栏**：胶囊形底部导航浮在内容上；进入聊天页自动隐藏，退出恢复
-- **3 秒轮询**：WS 之外用 `sync.getDifference` + 当前会话 `messages.getHistory(dir=after)` 兜底；前台每 3 秒一次，后台自动停；孤儿消息、好友申请、@我 都会补回来
-- **消息渲染**：正文是 JSON 富文本时自动取 `text`，`quote` 渲染成引用块（不再把整段花括号显示出来）；文本 / 图片 / 语音 / 文件 / 红包 / 系统消息
-- **发送**：图片（相册压缩上传）、文件（系统文件选择器）、语音（录音 ← 上传 → `type=3`）、红包、转发（多选会话）
-- **聊天管理**：会话内搜索、聊天文件、精确已读、撤回、复制、转发、@提醒展示、正在输入
-- **群聊**：群资料、公告、全员禁言、成员网格、邀请、踢人、设/撤管理员、改群昵称、转让群主、退群、解散、建群、加入群聊
-- **社交**：好友申请列表与同意/拒绝、按用户名/旧号/UID 搜人、加好友附言、备注、删好友、朋友圈（发布多图、点赞、评论、删除、查看某人）
-- **其它接口**：表情广场（浏览 / 发布）、主题市场（浏览 / 下载 / 发布 ZIP / 删除自己的）、称号（目录 / 解锁 / 佩戴 / 自定义）、刮刮乐、签到、钱包余额、找回账号、重置密码、改密码、绑定邮箱、编辑资料
-- **降级**：服务端未开启的方法（`UNKNOWN_METHOD`）会显示「这个功能在当前服务端版本上没有开启」，不会把整页卡死
-- **诊断**：设置 → 接口自检，六步跑分发节点、公钥、握手、鉴权、会话、增量，可一键复制全部诊断信息
+## 功能
+
+**消息**
+
+- 文本 / 图片 / 语音 / 文件 / 红包 / 名片 / 系统消息 / 合并转发，正文是富文本 JSON 时自动取 `text`，不会把花括号渲染出来
+- **引用可追溯**：点引用块跳到原消息并闪三下高亮，目标在更早的历史里会自动往前翻页查找（最多 6 页）
+- **群聊 @**：输入 `@` 弹成员面板选人，长按别人头像直接 `@` 他；正文里的 `@昵称` 高亮，@ 到自己时主色加粗；发送时带 `mentions` 数组，文字删了 uid 也跟着删
+- 正在输入提示（头像 + 昵称 + 三点跳动），昵称来自好友列表 / 群成员名单 / 历史消息作者名三路合并
+- 长按菜单：复制、引用、转发、撤回、删除；左滑快速引用
+- 聊天内搜索、聊天文件、精确已读、回到底部、未读计数
+
+**发送**
+
+- 相册图片（压缩后上传）、系统文件选择器、录音上传
+- 红包、名片（选好友或群，发 `type=7` 的 `{"card":{...}}`）
+- 合并转发（多选会话）
+
+**群聊**
+
+- 群资料、公告、全员禁言、成员网格、邀请、踢人、设/撤管理员、改群昵称、转让群主、退群、解散、建群、加入群聊
+- 群名片页：群号、成员数、加群方式，按钮三态「进入群聊 / 加入群聊 / 等待审核」
+
+**社交**
+
+- 好友申请列表与同意/拒绝、按用户名/旧号/UID 搜人、加好友附言、备注、删好友
+- 朋友圈：发布多图、点赞、评论、删除、查看某人的朋友圈
+
+**其它**
+
+- 表情广场、主题市场（浏览 / 下载 / 发布 ZIP / 删除）、称号（目录 / 解锁 / 佩戴 / 自定义）
+- 刮刮乐、签到、钱包余额、找回账号、重置密码、改密码、绑定邮箱、编辑资料
+- 外观：11 种预设色 + 色相自定义 + 跟随系统/浅色/深色，动态种子色生成整套色板
+- 设置 → 存储与缓存：分项统计聊天记录 / 图片与网络缓存 / 临时文件 / 主题包的占用，可整体或分项清理，清完 toast 显示释放量
+- 设置 → 接口自检：六步跑分发节点、公钥、握手、鉴权、会话、增量，一键复制诊断信息
+- **自动重登录**：没有 refresh 接口，凭证存 Keychain，遇 401 静默重登并重放原请求
+
+**降级**：服务端没开的方法（`UNKNOWN_METHOD`）显示「这个功能在当前服务端版本上没有开启」，不会把整页卡死。
+
+## 技术要点
+
+| 项 | 说明 |
+|---|---|
+| 传输层 | `Noise_NK_25519_ChaChaPoly_SHA256`（prologue `ocnext-v3`），26 字节帧头 + ChaCha20-Poly1305，纯 Swift 实现（`Noise.swift`） |
+| 接口 | `POST /v3/rpc` 批量 RPC、`WS /v3/ws` 实时事件、`GET /v3/keys` 公钥、`bootstrap.json` 分发 |
+| 入口 | 默认 `http://oc.mcl0.cn`，启动时读 `bootstrap.json` 拿真正的接口地址，两者混用会 404，代码里做了自动解析与 404 重试 |
+| 实时 | WS 收 `pts` 增量事件（kind 1 新消息 / 2 未读清零 / 3 已读回执 / 4 @提醒 / 7 会话设置 / 8 系统事件）；另有 3 秒轮询 `sync.getDifference` 兜底，前台跑后台停 |
+| 存储 | 会话消息按会话落盘（`Application Support/oc_messages`），凭证在 Keychain，其余偏好走 UserDefaults |
+| 构建 | 无 SPM / Pods，全部源码进 `Sources/OldChat`，靠 `find` 一次喂给 `swiftc` |
+
+## 目录结构
+
+```
+Sources/OldChat/
+├── OldChatApp.swift      入口、Scene、生命周期
+├── RootView.swift        悬浮胶囊底栏 + Tab 切换 + 全局 toast
+├── Rpc.swift             批量 RPC、401 自动重登重放
+├── Noise.swift           Noise_NK 握手与加解密
+├── Live.swift            WebSocket + 增量事件分发
+├── Store.swift           全局状态：会话、消息、typing、名字池、成员缓存
+├── Models.swift          消息 / 引用 / 名片 / 富文本编解码
+├── Models2.swift         会话、群、成员、好友等模型
+├── Api*.swift            按域拆分的接口封装（会话/消息/好友/账号/媒体/红包/主题/发现/经济/同步）
+├── ChatView.swift        聊天页：消息列表、引用追溯、@ 输入、输入栏
+├── MentionPickerView.swift / CardPickerView.swift / GroupCardSheet.swift
+├── ChatsView.swift       会话列表
+├── ChatInfoView.swift    群资料 / 成员管理
+├── SettingsView.swift    设置、缓存统计与清理
+├── CacheCleaner.swift    缓存统计与清理实现
+├── Design.swift          Material 3 组件、色板、动效、图片缓存
+└── ...
+```
 
 ## 构建
 
-GitHub Actions 上 `xcrun swiftc` 直编 + 手工组 app bundle，产出未签名 ipa（安装时由 Sideloadly / AltStore 重签）。
+### GitHub Actions（推荐）
 
-协议细节见 `docs/API.md`（Android 1.0.28：68 个 RPC，含红包与主题市场）。
+推送 `Sources/**`、`Info.plist`、`Assets.xcassets/**`、`Resources/**` 或工作流自身的改动会自动触发 `.github/workflows/build-ios.yml`：
+
+1. `macos-15` runner，`xcrun --sdk iphoneos swiftc` 直编 `-target arm64-apple-ios14.0`
+2. 手工组 app bundle（`actool` 编 `Assets.car`，保证主屏 / 切换器 / 设置里图标一致）
+3. ad-hoc 签名后 `zip` 成未签名 ipa，走 Actions artifact 上传
+
+产物是**未签名** ipa，装到真机需要自行重签（Sideloadly / AltStore / TrollStore）。
+
+### 本地
+
+```bash
+SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+xcrun --sdk iphoneos swiftc -sdk "$SDK" \
+  -target arm64-apple-ios14.0 -swift-version 5 \
+  -O -whole-module-optimization -parse-as-library \
+  -module-name OldChat -o build/OldChat \
+  $(find Sources/OldChat -name '*.swift' | sort)
+```
+
+然后把 `OldChat` 二进制 + `Info.plist` + 图标组进 `Payload/OldChat.app` 再打包，细节直接看 workflow。
+
+## 安装
+
+1. 下载 [Releases](https://github.com/ningweb1145/oldchat-ios/releases) 里的 ipa
+2. 用 Sideloadly / AltStore 重签安装（需要自己的 Apple ID，免费证书 7 天有效）
+3. 首次启动填服务器地址、账号密码
+
+## 版本
+
+| 版本 | 主要变化 |
+|---|---|
+| 2.3.1 | 群聊 @ 提醒（输入 @ 选人 / 长按头像），发送名片 |
+| 2.2.9 | 设置页缓存统计与分项清理 |
+| 2.2.8 | 引用可追溯原消息、输入状态显示昵称、一批交互动画、清理 U+FFFC 空框 |
+| 2.2.6 | 群名片页 |
+| 2.2.5 | 适配服务端 1.0.40 协议（JWT、kind 事件、名片消息、自动重登录） |
+| 2.0.0 | Material 3 Expressive 全量重写 |
+
+## 说明
+
+- 本项目是第三方客户端，与服务端运营方无隶属关系，仅供学习 SwiftUI 与自定义加密协议实现。
+- 请自行确认所在地区法律法规与目标服务的使用条款，使用风险自负。
+- 仓库内不含任何证书、描述文件或账号凭证。
+
+## License
+
+[MIT](LICENSE)
