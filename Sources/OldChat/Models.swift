@@ -349,7 +349,7 @@ struct Message: Identifiable, Equatable {
 }
 
 /// 名片消息（type=7）。官方 `ChatModels.extractCard()` 的字段集合。
-struct CardInfo: Equatable {
+struct CardInfo: Equatable, Identifiable {
     /// user / group
     var kind: String
     var id: Int

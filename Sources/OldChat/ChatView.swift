@@ -26,6 +26,10 @@ struct ChatView: View {
     @State private var keyboardUp = false
     @State private var profileTarget: ProfileTarget?
     @State private var openedForward: ForwardBundle?
+    /// 点开的群名片（走 chats.preview 拿群资料）
+    @State private var groupCard: CardInfo?
+    /// 从群名片进群后要 push 的新会话
+    @State private var pushChat: ChatRef?
     /// 正在引用的消息（输入框上方的草稿条）
     @State private var quoteDraft: QuoteInfo?
     /// 是否跟随最新消息：用户上滑看历史时置 false，滑回底部自动恢复
@@ -230,10 +234,32 @@ struct ChatView: View {
             UserProfileSheet(uid: target.uid, name: target.name, avatar: target.avatar)
                 .environmentObject(store)
         }
+        .sheet(item: $groupCard) { card in
+            GroupCardSheet(card: card) { id, name in
+                // 进群后直接把会话推出来，不用用户再回列表找一遍
+                store.loadHistory(chatID: id)
+                pushChat = ChatRef(id: id, title: name)
+            }
+            .environmentObject(store)
+        }
         .sheet(item: Binding(get: { openedForward.map { ForwardRef(bundle: $0) } },
                              set: { _ in openedForward = nil })) { ref in
             ForwardDetailView(bundle: ref.bundle)
         }
+        .background(
+            Group {
+                // 群名片里点「进入群聊」后由这里 push，外层 NavigationView 提供返回
+                if let ref = pushChat {
+                    NavigationLink(isActive: Binding(get: { pushChat != nil },
+                                                     set: { if !$0 { pushChat = nil } }),
+                                   destination: {
+                                       ChatView(chatID: ref.id, title: ref.title, isGroup: true)
+                                   },
+                                   label: { EmptyView() })
+                        .hidden()
+                }
+            }
+        )
     }
 
     // MARK: 顶栏
@@ -375,9 +401,20 @@ struct ChatView: View {
         }
     }
 
-    /// 点名片：个人名片进资料页；群名片暂时只展示（没有群资料页的独立入口）
+    /// 点名片：个人名片进用户资料页，群名片进群名片页（可看群号/人数/加群方式）
     private func openCard(_ card: CardInfo) {
-        guard !card.isGroup, card.id > 0 else { return }
+        if card.isGroup {
+            guard card.id > 0 else {
+                store.show("这张群名片没有带群号，打不开")
+                return
+            }
+            groupCard = card
+            return
+        }
+        guard card.id > 0 else {
+            store.show("这张名片没有带用户 ID，打不开资料")
+            return
+        }
         profileTarget = ProfileTarget(uid: card.id, name: card.display, avatar: card.avatar)
     }
 
