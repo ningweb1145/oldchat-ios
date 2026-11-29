@@ -258,9 +258,23 @@ struct Message: Identifiable, Equatable {
             let name = raw.firstString("from_name", "name", "nickname")
             let text = raw.firstString("text", "content", "body")
             if name.isEmpty && text.isEmpty { continue }
+            // 官方信封里带 `id: "chat_id:seq"`，没有的话用 chat_id + seq 自己拼，
+            // 少一个字段就永远点不回原消息（安卓端也有这个兜底）。
+            var qid = raw.firstString("id", "msg_id", "message_id")
+            if qid.isEmpty {
+                let qseq = raw.firstInt("seq")
+                if qseq > 0 {
+                    let cid = raw.firstInt("chat_id", "chat")
+                    qid = "\(cid > 0 ? cid : chatID):\(qseq)"
+                }
+            }
+            var qtype = raw.firstString("type", "msg_type").lowercased()
+            if qtype.isEmpty { qtype = "text" }
             return QuoteInfo(name: name,
                              text: text,
-                             uid: raw.firstInt("from_uid", "uid", "user_id"))
+                             uid: raw.firstInt("from_uid", "uid", "user_id"),
+                             id: qid,
+                             type: qtype)
         }
         return nil
     }
@@ -372,6 +386,25 @@ struct QuoteInfo: Equatable {
     var id: String = ""
     /// 被引用消息的类型：text / image / voice / resource / red_packet / system
     var type: String = "text"
+
+    /// 被引用消息在本会话里的 seq（`chat:seq` 的尾段，也兼容纯数字）
+    var seq: Int? {
+        if let n = Int(id.trimmingCharacters(in: .whitespaces)) { return n }
+        if let tail = id.split(separator: ":").last, let n = Int(tail) { return n }
+        return nil
+    }
+
+    var symbol: String {
+        switch type {
+        case "image": return "photo"
+        case "voice": return "waveform"
+        case "resource": return "doc"
+        case "red_packet": return "gift"
+        case "card": return "person.crop.square"
+        case "system": return "info.circle"
+        default: return "text.quote"
+        }
+    }
 }
 
 /// 引用消息的信封，严格对齐官方安卓端的构造（ChatPage 发送前的 mQuoteDraft 分支）：

@@ -345,6 +345,10 @@ struct ChatInfoView: View {
                     info = value
                     loading = false
                     if !value.title.isEmpty { store.chatTitles[chatID] = value.title }
+                    // 群成员名单顺便灌进名字池，正在输入/引用就不用再查一遍
+                    for m in value.members where m.uid > 0 && !m.display.isEmpty {
+                        store.names[m.uid] = m.display
+                    }
                 }
                 // 成员补一次资料，避免只有 uid
                 if value.isGroup, value.members.contains(where: { $0.nickname.isEmpty }) {

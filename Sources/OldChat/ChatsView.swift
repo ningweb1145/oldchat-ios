@@ -5,6 +5,8 @@ struct ChatsView: View {
     @Environment(\.m3) private var m
 
     @State private var query = ""
+    /// 顶部“实时同步中”那个点的呼吸动画
+    @State private var livePulse = false
     @State private var showGroup = false
     @State private var showJoin = false
     @State private var showSearchUser = false
@@ -73,9 +75,21 @@ struct ChatsView: View {
                         .font(.system(size: 32, weight: .bold))
                         .foregroundColor(m.onSurface)
                     HStack(spacing: 6) {
-                        Circle()
-                            .fill(Live.shared.connected ? m.success : m.outline)
-                            .frame(width: 6, height: 6)
+                        ZStack {
+                            if Live.shared.connected {
+                                Circle()
+                                    .stroke(m.success.opacity(0.45), lineWidth: 1)
+                                    .frame(width: 6, height: 6)
+                                    .scaleEffect(livePulse ? 2.4 : 1)
+                                    .opacity(livePulse ? 0 : 1)
+                                    .animation(.easeOut(duration: 1.4).repeatForever(autoreverses: false),
+                                               value: livePulse)
+                            }
+                            Circle()
+                                .fill(Live.shared.connected ? m.success : m.outline)
+                                .frame(width: 6, height: 6)
+                        }
+                        .frame(width: 12, height: 6)
                         Text(Live.shared.connected ? "实时同步中" : "连接中…")
                             .font(.system(size: 11.5))
                             .foregroundColor(m.onSurfaceVariant)
@@ -120,6 +134,7 @@ struct ChatsView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 10)
+        .onAppear { livePulse = true }
     }
 
     private func row(_ dialog: Dialog) -> some View {
@@ -162,10 +177,14 @@ struct ChatsView: View {
                             .background(m.tertiaryContainer)
                             .clipShape(Capsule())
                     }
-                    if dialog.unread > 0 { Badge(count: dialog.unread) }
+                    if dialog.unread > 0 {
+                        Badge(count: dialog.unread)
+                            .transition(.scale(scale: 0.3).combined(with: .opacity))
+                    }
                 }
             }
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.62), value: dialog.unread)
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
         .m3Card(m, radius: M3Shape.large)

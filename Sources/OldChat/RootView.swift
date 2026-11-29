@@ -20,13 +20,14 @@ struct RootView: View {
             if let toast = store.toast {
                 ToastView(text: toast)
                     .padding(.top, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
+                                            removal: .opacity.combined(with: .scale(scale: 0.96))))
                     .zIndex(9)
             }
         }
         .environment(\.m3, m)
         .preferredColorScheme(theme.preferredScheme)
-        .animation(.easeOut(duration: 0.2), value: store.toast)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: store.toast)
         .onAppear { store.start() }
     }
 }
@@ -52,6 +53,7 @@ struct MainShell: View {
                 default: MeView()
                 }
             }
+            .softSwap("tab-\(tab)")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if store.activeChatID == nil {
@@ -60,6 +62,7 @@ struct MainShell: View {
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: store.activeChatID)
+        .animation(.easeInOut(duration: 0.2), value: tab)
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }

@@ -980,3 +980,73 @@ struct M3Screen<Content: View>: View {
         .background(m.surface.ignoresSafeArea())
     }
 }
+
+// MARK: - 动效
+
+/// 消息入场：新到达的消息从下方轻轻弹上来。
+/// active 为 false（历史消息、翻页回填）时完全不参与动画，避免满屏乱弹。
+struct MessageIn: ViewModifier {
+    var active: Bool
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(active && !shown ? 0 : 1)
+            .offset(y: active && !shown ? 16 : 0)
+            .scaleEffect(active && !shown ? 0.96 : 1, anchor: .bottom)
+            .onAppear { play() }
+            .onChange(of: active) { _ in play() }
+    }
+
+    private func play() {
+        guard active else { shown = true; return }
+        // 先落回初始帧，下一拍再动画，避免同一 runloop 内被合并掉
+        shown = false
+        DispatchQueue.main.async {
+            withAnimation(.spring(response: 0.44, dampingFraction: 0.78)) { shown = true }
+        }
+    }
+}
+
+extension View {
+    func messageIn(_ active: Bool) -> some View { modifier(MessageIn(active: active)) }
+}
+
+/// “正在输入”的三个点：依次起落，比转圈更像人在打字
+struct TypingDots: View {
+    var tint: Color
+    var size: CGFloat = 5
+    @State private var animating = false
+
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ForEach(0..<3) { i in
+                Circle()
+                    .fill(tint)
+                    .frame(width: size, height: size)
+                    .offset(y: animating ? -2.5 : 1)
+                    .opacity(animating ? 1 : 0.4)
+                    .animation(.easeInOut(duration: 0.48)
+                                .repeatForever(autoreverses: true)
+                                .delay(Double(i) * 0.14),
+                               value: animating)
+            }
+        }
+        .frame(height: size + 6)
+        .onAppear { animating = true }
+    }
+}
+
+/// 内容替换时淡入淡出（切 Tab、换标题、刷新列表用）
+struct SoftSwap: ViewModifier {
+    var token: String
+    func body(content: Content) -> some View {
+        content
+            .id(token)
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+    }
+}
+
+extension View {
+    func softSwap(_ token: String) -> some View { modifier(SoftSwap(token: token)) }
+}

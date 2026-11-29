@@ -41,6 +41,13 @@ struct ChatView: View {
     /// 程序化滚动的保护截止时间 + 令牌，用户一动手就作废
     @State private var autoScrollUntil = Date.distantPast
     @State private var stickToken = 0
+    /// 发送按钮的回弹脉冲
+    @State private var sendPulse = false
+    /// 刚到达、还没播过入场动画的消息 seq
+    @State private var freshSeqs: Set<Int> = []
+    /// 引用跳转后要高亮的原消息 seq
+    @State private var flashSeq: Int?
+    @State private var flashPulse = false
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
@@ -64,10 +71,19 @@ struct ChatView: View {
                             SwipeToQuote {
                                 quoteMessage(message)
                             } content: {
-                                row(message, previous: index > 0 ? list[index - 1] : nil)
+                                row(message, previous: index > 0 ? list[index - 1] : nil,
+                                    proxy: proxy, fresh: freshSeqs.contains(message.seq))
                             }
                             .contentShape(Rectangle())
                             .contextMenu { menu(message) }
+                            .background(
+                                // 点引用跳过来时，给原消息闪一层底色，眼睛跟得上
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .fill(m.primary.opacity(flashSeq == message.seq
+                                                            ? (flashPulse ? 0.20 : 0.05) : 0))
+                                    .padding(.horizontal, -6)
+                                    .padding(.vertical, -3)
+                            )
                             .id(message.id)
                         }
                         Color.clear
@@ -125,6 +141,7 @@ struct ChatView: View {
                 // 所以这里按几个时间点重复校准。
                 // 只有尾部多出新消息才跟随；往前翻历史（头部插入）绝不滚动
                 .onChange(of: list.last?.seq ?? 0) { _ in
+                    markFreshTail()
                     if followBottom { stick(proxy, animated: true) }
                 }
                 .onChange(of: quoteDraft?.text ?? "") { _ in
@@ -132,6 +149,10 @@ struct ChatView: View {
                         followBottom = true
                         stick(proxy, animated: true)
                     }
+                }
+                .onChange(of: store.typing[chatID] ?? 0) { _ in
+                    // 输入状态条出现/消失会改高度，重新贴底
+                    if followBottom { stick(proxy, animated: true) }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                     if followBottom { stick(proxy, animated: true) }
@@ -144,22 +165,14 @@ struct ChatView: View {
                     },
                     alignment: .bottomTrailing
                 )
+                .animation(.spring(response: 0.34, dampingFraction: 0.74), value: followBottom)
             }
 
-            if let uid = store.typing[chatID] {
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.6)
-                    Text("\(name(for: uid)) 正在输入…")
-                        .font(.system(size: 11))
-                        .foregroundColor(m.onSurfaceVariant)
-                    Spacer()
-                }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 2)
-            }
+            typingBar
 
             composer
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: store.typing[chatID])
         .background(m.surface.ignoresSafeArea())
         .navigationBarHidden(true)
         .nativeSwipeBack()
@@ -277,16 +290,20 @@ struct ChatView: View {
                     .background(m.surfaceHigh)
                     .clipShape(Circle())
             }
+            .buttonStyle(PressStyle())
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(displayTitle)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(m.onSurface)
                     .lineLimit(1)
+                    .id(displayTitle)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 Text(subtitle)
                     .font(.system(size: 10.5))
                     .foregroundColor(m.onSurfaceVariant)
             }
+            .animation(.easeOut(duration: 0.22), value: displayTitle)
             Spacer()
 
             Button { showSearch = true } label: {
@@ -320,6 +337,34 @@ struct ChatView: View {
         .overlay(Rectangle().fill(m.outlineVariant.opacity(0.5)).frame(height: 0.5), alignment: .bottom)
     }
 
+    // MARK: 输入状态
+
+    /// 谁在打字：头像 + 昵称 + 三个跳动的点。
+    /// 名字取自 store.typingLabel（事件附带 / 好友 / 群成员 / 历史消息 / users.get）。
+    @ViewBuilder
+    private var typingBar: some View {
+        if let uid = store.typing[chatID] {
+            let label = store.typingLabel[chatID] ?? store.displayName(uid)
+            HStack(spacing: 7) {
+                Avatar(title: label.isEmpty ? "?" : String(label.prefix(1)),
+                       tint: Palette.forID(uid), size: 20, url: "")
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(m.onSurfaceVariant)
+                    .lineLimit(1)
+                TypingDots(tint: m.primary, size: 4)
+                Text("正在输入")
+                    .font(.system(size: 11))
+                    .foregroundColor(m.onSurfaceVariant.opacity(0.8))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 5)
+            .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                    removal: .opacity))
+        }
+    }
+
     // MARK: 消息
 
     private var displayTitle: String {
@@ -340,12 +385,12 @@ struct ChatView: View {
     }
 
     private func name(for uid: Int) -> String {
-        if let f = store.friends.first(where: { $0.uid == uid }) { return f.display }
-        return "成员"
+        store.displayName(uid)
     }
 
-    @ViewBuilder
-    private func row(_ message: Message, previous: Message?) -> some View {
+    private func row(_ message: Message, previous: Message?,
+                     proxy: ScrollViewProxy, fresh: Bool) -> some View {
+        Group {
         if message.isSystem {
             Text(message.body)
                 .font(.system(size: 11.5))
@@ -384,7 +429,7 @@ struct ChatView: View {
                             .padding(.leading, 4)
                     }
 
-                    content(message)
+                    content(message, proxy: proxy)
 
                     Text(Fmt.messageTime(message.createdAt))
                         .font(.system(size: 9))
@@ -399,6 +444,8 @@ struct ChatView: View {
                 }
             }
         }
+        }
+        .messageIn(fresh)
     }
 
     /// 点名片：个人名片进用户资料页，群名片进群名片页（可看群号/人数/加群方式）
@@ -419,7 +466,7 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func content(_ message: Message) -> some View {
+    private func content(_ message: Message, proxy: ScrollViewProxy) -> some View {
         if message.isRedPacket && !message.redPacketID.isEmpty {
             RedPacketCard(title: message.redPacketTitle, mine: message.mine)
                 .onTapGesture { packet = message.redPacketID }
@@ -451,24 +498,37 @@ struct ChatView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 if let quote = message.quoted {
-                    HStack(spacing: 7) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(message.mine ? m.onPrimaryContainer : m.primary)
-                            .frame(width: 3)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(quote.name.isEmpty ? "引用" : quote.name)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundColor(message.mine ? m.onPrimaryContainer : m.primary)
-                            Text(quote.text)
-                                .font(.system(size: 11.5))
-                                .foregroundColor(m.onSurfaceVariant)
-                                .lineLimit(2)
+                    let accent = message.mine ? m.onPrimaryContainer : m.primary
+                    Button {
+                        jump(to: quote, proxy: proxy)
+                    } label: {
+                        HStack(spacing: 7) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(accent)
+                                .frame(width: 3)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: quote.symbol)
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text(quote.name.isEmpty ? "引用" : quote.name)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .lineLimit(1)
+                                    if quote.seq != nil {
+                                        Image(systemName: "arrow.up.left")
+                                            .font(.system(size: 8, weight: .bold))
+                                            .opacity(0.55)
+                                    }
+                                }
+                                .foregroundColor(accent)
+                                Text(quote.text.isEmpty ? "原消息内容已不可用" : quote.text)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(m.onSurfaceVariant)
+                                    .lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
-                    .padding(7)
-                    .background((message.mine ? m.onPrimaryContainer : m.primary).opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .buttonStyle(QuoteChipStyle(accent: accent))
                 }
                 Text(message.displayText.isEmpty ? " " : message.displayText)
                     .font(.system(size: 15))
@@ -512,6 +572,8 @@ struct ChatView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .background(m.surfaceHigh)
+                .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
+                                        removal: .opacity))
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -556,9 +618,13 @@ struct ChatView: View {
                     .frame(width: 42, height: 42)
                     .background(canSend ? m.primary : m.surfaceHigh)
                     .clipShape(Circle())
+                    .scaleEffect(sendPulse ? 0.84 : (canSend ? 1 : 0.94))
+                    .rotationEffect(.degrees(sendPulse ? 12 : 0))
             }
             .disabled(!canSend)
             .buttonStyle(PressStyle())
+            .animation(.spring(response: 0.34, dampingFraction: 0.62), value: canSend)
+            .animation(.spring(response: 0.26, dampingFraction: 0.55), value: sendPulse)
         }
         .actionSheet(isPresented: $showAttach) {
             ActionSheet(title: Text("发送"), buttons: [
@@ -574,6 +640,7 @@ struct ChatView: View {
             .padding(.bottom, 10)
         }
         .background(m.surface)
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: quoteDraft)
     }
 
     private var canSend: Bool {
@@ -588,6 +655,9 @@ struct ChatView: View {
         quoteDraft = nil
         followBottom = true
         backFloorSeq = 0
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        sendPulse = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { sendPulse = false }
         store.send(body, to: chatID, quote: draft)
     }
 
@@ -600,6 +670,85 @@ struct ChatView: View {
         if text.count > 120 { text = String(text.prefix(120)) + "…" }
         quoteDraft = QuoteInfo(name: who, text: text, uid: message.senderID,
                                id: message.id, type: message.quoteTypeName)
+    }
+
+    // MARK: 引用追溯
+
+    /// 点引用块：能定位就滚过去闪三下；目标在更早的历史里就自动往前翻几页。
+    private func jump(to quote: QuoteInfo, proxy: ScrollViewProxy) {
+        guard let seq = quote.seq else {
+            store.show("这条引用没带原消息位置，可能发自旧版本")
+            return
+        }
+        if let target = list.first(where: { $0.seq == seq }) {
+            reveal(target, proxy: proxy)
+            return
+        }
+        if seq < (list.first?.seq ?? Int.max), store.hasMore[chatID] != false {
+            seek(seq: seq, page: 0, proxy: proxy)
+        } else {
+            store.show("原消息不在当前会话里")
+        }
+    }
+
+    /// 往前翻着找，最多 6 页，避免一条远古引用把整个历史拉下来
+    private func seek(seq: Int, page: Int, proxy: ScrollViewProxy) {
+        if let target = list.first(where: { $0.seq == seq }) {
+            reveal(target, proxy: proxy)
+            return
+        }
+        guard page < 6, store.hasMore[chatID] != false else {
+            store.show("翻不到这条原消息了")
+            return
+        }
+        store.loadOlder(chatID: chatID) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                self.seek(seq: seq, page: page + 1, proxy: proxy)
+            }
+        }
+    }
+
+    private func reveal(_ message: Message, proxy: ScrollViewProxy) {
+        followBottom = false
+        // 已经在历史里了，别让“回到底部”按钮挂着一条假的未读数
+        backFloorSeq = list.last?.seq ?? 0
+        jumping = true
+        // LazyVStack 里目标行可能还没实例化，隔几拍重复滚，越滚越准
+        for (i, delay) in [0.0, 0.14, 0.32].enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                withAnimation(.easeInOut(duration: i == 0 ? 0.3 : 0.2)) {
+                    proxy.scrollTo(message.id, anchor: .center)
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { jumping = false }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        flash(message.seq)
+    }
+
+    /// 原消息高亮闪三下
+    private func flash(_ seq: Int) {
+        flashSeq = seq
+        flashPulse = false
+        withAnimation(.easeInOut(duration: 0.3).repeatCount(3, autoreverses: true)) {
+            flashPulse = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            withAnimation(.easeOut(duration: 0.4)) { flashSeq = nil }
+            flashPulse = false
+        }
+    }
+
+    /// 记下刚到达的尾部消息，只给它播一次入场动画。
+    /// 90 秒以外的历史消息不播，免得往上翻记录时满屏乱弹。
+    private func markFreshTail() {
+        guard let last = list.last, last.seq > 0 else { return }
+        // 自己刚发的一定播；别人的只在对时（90 秒内）播
+        guard last.mine || Date().timeIntervalSince(last.createdAt) < 90 else { return }
+        freshSeqs.insert(last.seq)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            freshSeqs.remove(last.seq)
+        }
     }
 
     /// 列表顶部：滚动到这里自动往前翻一页
@@ -744,6 +893,20 @@ struct ChatView: View {
     }
 }
 
+/// 引用块：按下时底色加深、轻微回缩，明确“这块能点”
+struct QuoteChipStyle: ButtonStyle {
+    var accent: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(7)
+            .background(accent.opacity(configuration.isPressed ? 0.18 : 0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
 // MARK: - 图片气泡
 
 struct MessageImage: View {
@@ -776,8 +939,10 @@ struct MessageImage: View {
                     .frame(width: 200, height: 200)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
+        .animation(.easeOut(duration: 0.26), value: url.isEmpty)
         .onAppear(perform: load)
         .onTapGesture { if !url.isEmpty { onTap(url) } }
     }

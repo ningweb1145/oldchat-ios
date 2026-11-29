@@ -25,6 +25,10 @@ final class Store: ObservableObject {
     @Published var activeChatID: Int?
     /// chatID → 正在输入的人
     @Published var typing: [Int: Int] = [:]
+    /// chatID → 正在输入的人名。typing 事件只有 user_id，名字靠本地缓存补
+    @Published var typingLabel: [Int: String] = [:]
+    /// uid → 昵称池：好友、群成员、历史消息里的作者名、users.get 的返回都往这里放
+    @Published var names: [Int: String] = [:]
     /// chatID → 服务端给的真实标题（会话列表里的 title 可能是空的）
     @Published var chatTitles: [Int: String] = [:]
     /// chatID → 还有没有更早的历史（nil 视为还有）
@@ -33,6 +37,10 @@ final class Store: ObservableObject {
     @Published var loadingOlder: [Int: Bool] = [:]
 
     private var toastToken = 0
+    /// 已经在请求资料的用户，避免同一秒内重复打 users.get
+    private var nameRequests: Set<Int> = []
+    /// 已经拉过成员名单的会话
+    private var memberFetched: Set<Int> = []
     private var pollTimer: Timer?
     private var polling = false
     private var tick = 0
@@ -242,10 +250,63 @@ final class Store: ObservableObject {
         guard Prefs.loggedIn else { return }
         do {
             let list = try await Api.friends()
-            await MainActor.run { self.friends = list }
+            await MainActor.run {
+                self.friends = list
+                for f in list where !f.display.isEmpty { self.names[f.uid] = f.display }
+            }
         } catch {
             await MainActor.run { self.lastError = error.localizedDescription }
         }
+    }
+
+    /// 用户名的统一出口：自己 → 好友 → 名字池 → 兜底。
+    /// 群里的「正在输入」以前只显示“成员”，就是因为它只查了 friends。
+    func displayName(_ uid: Int) -> String {
+        if uid <= 0 { return "成员" }
+        if uid == Prefs.uid, !me.display.isEmpty { return me.display }
+        if let f = friends.first(where: { $0.uid == uid }), !f.display.isEmpty { return f.display }
+        if let n = names[uid], !n.isEmpty { return n }
+        return "成员\(uid)"
+    }
+
+    /// 名字池里没有的人，批量找服务端要一次资料（不阻塞界面）
+    private func resolveNames(_ ids: [Int]) {
+        let todo = ids.filter { $0 > 0 && (names[$0] ?? "").isEmpty && !nameRequests.contains($0) }
+        guard !todo.isEmpty else { return }
+        todo.forEach { nameRequests.insert($0) }
+        Task {
+            let users = (try? await Api.users(ids: todo)) ?? []
+            await MainActor.run {
+                for u in users where !u.display.isEmpty { self.names[u.uid] = u.display }
+                todo.forEach { self.nameRequests.remove($0) }
+                for (cid, uid) in self.typing {
+                    self.typingLabel[cid] = self.displayName(uid)
+                }
+            }
+        }
+    }
+
+    /// 名字池里查不到时，把这个会话的成员名单拉一次（每会话只拉一次）。
+    /// 群成员的群昵称比 users.get 的全局昵称更贴近聊天里看到的名字。
+    private func resolveChatMembers(_ chatID: Int) {
+        guard !memberFetched.contains(chatID) else { return }
+        memberFetched.insert(chatID)
+        Task {
+            guard let info = try? await Api.chatInfo(chatID: chatID, withMembers: true) else { return }
+            await MainActor.run {
+                for m in info.members where m.uid > 0 && !m.display.isEmpty {
+                    self.names[m.uid] = m.display
+                }
+                for (cid, uid) in self.typing {
+                    self.typingLabel[cid] = self.displayName(uid)
+                }
+            }
+        }
+    }
+
+    private func clearTyping(_ chatID: Int) {
+        typing[chatID] = nil
+        typingLabel[chatID] = nil
     }
 
     func loadRequests() async {
@@ -431,6 +492,7 @@ final class Store: ObservableObject {
                         }
                         let merged = (list + older).sorted { $0.seq < $1.seq }
                         self.messages[chatID] = merged
+                        self.remember(merged)
                         if self.hasMore[chatID] == nil { self.hasMore[chatID] = list.count >= limit }
                         MessageCache.save(merged, chatID: chatID)
                     } else {
@@ -492,6 +554,7 @@ final class Store: ObservableObject {
         guard !fresh.isEmpty else { return }
         let merged = (fresh + current).sorted { $0.seq < $1.seq }
         messages[chatID] = merged
+        remember(merged)
         MessageCache.save(merged, chatID: chatID)
     }
 
@@ -686,7 +749,7 @@ final class Store: ObservableObject {
             if let m = Message.from(raw, chatID: chatID, myUID: Prefs.uid, type: "group") {
                 append(m)
             }
-            typing[chatID] = nil
+            clearTyping(chatID)
             bump(chatID: chatID, preview: (raw["body"] as? String) ?? "")
 
         case "msg_delete":
@@ -701,9 +764,18 @@ final class Store: ObservableObject {
         case "typing":
             if let chatID = jsonInt(event["chat_id"]),
                let uid = jsonInt(event["user_id"]), uid != Prefs.uid {
+                // 服务端只给 user_id，昵称靠事件里的附带字段 / 名字池 / users.get 兜底
+                let inline = event.firstString("nickname", "user_name", "display_name", "name")
+                if !inline.isEmpty { names[uid] = inline }
                 typing[chatID] = uid
+                typingLabel[chatID] = displayName(uid)
+                if (names[uid] ?? "").isEmpty {
+                    resolveChatMembers(chatID)
+                    resolveNames([uid])
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                    if self?.typing[chatID] == uid { self?.typing[chatID] = nil }
+                    guard let self, self.typing[chatID] == uid else { return }
+                    self.clearTyping(chatID)
                 }
             }
 
@@ -778,7 +850,7 @@ final class Store: ObservableObject {
             guard let m = Message.from(item, chatID: chatID, myUID: Prefs.uid, type: "group") else { return false }
             await MainActor.run {
                 self.append(m)
-                self.typing[chatID] = nil
+                self.clearTyping(chatID)
                 self.bump(chatID: chatID, preview: m.previewText)
             }
             return true
@@ -875,7 +947,15 @@ final class Store: ObservableObject {
         list.append(message)
         let merged = list.sorted { $0.seq < $1.seq }
         messages[message.chatID] = merged
+        remember([message])
         MessageCache.save(merged, chatID: message.chatID)
+    }
+
+    /// 把消息里的作者名写进名字池，后面的“正在输入”/群名片/引用都有名字可用
+    private func remember(_ list: [Message]) {
+        for m in list where m.senderID > 0 && !m.senderName.isEmpty {
+            if names[m.senderID] == nil { names[m.senderID] = m.senderName }
+        }
     }
 
     private func bump(chatID: Int, preview: String) {
