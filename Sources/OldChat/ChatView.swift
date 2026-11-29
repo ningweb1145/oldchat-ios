@@ -61,30 +61,7 @@ struct ChatView: View {
                         historyHeader(proxy)
 
                         ForEach(Array(list.enumerated()), id: \.element.id) { index, message in
-                            if showTime(index) {
-                                Text(Fmt.messageTime(message.createdAt))
-                                    .font(.system(size: 10.5))
-                                    .foregroundColor(m.onSurfaceVariant)
-                                    .padding(.vertical, 4)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            SwipeToQuote {
-                                quoteMessage(message)
-                            } content: {
-                                row(message, previous: index > 0 ? list[index - 1] : nil,
-                                    proxy: proxy, fresh: freshSeqs.contains(message.seq))
-                            }
-                            .contentShape(Rectangle())
-                            .contextMenu { menu(message) }
-                            .background(
-                                // 点引用跳过来时，给原消息闪一层底色，眼睛跟得上
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(m.primary.opacity(flashSeq == message.seq
-                                                            ? (flashPulse ? 0.20 : 0.05) : 0))
-                                    .padding(.horizontal, -6)
-                                    .padding(.vertical, -3)
-                            )
-                            .id(message.id)
+                            messageBlock(message, index: index, proxy: proxy)
                         }
                         Color.clear
                             .frame(height: 1)
@@ -386,6 +363,39 @@ struct ChatView: View {
 
     private func name(for uid: Int) -> String {
         store.displayName(uid)
+    }
+
+    /// 单条消息的整块（时间分隔 + 左滑引用 + 高亮底），
+    /// 单独拆出来是为了别把整个 body 拖到类型检查超时。
+    @ViewBuilder
+    private func messageBlock(_ message: Message, index: Int, proxy: ScrollViewProxy) -> some View {
+        if showTime(index) {
+            Text(Fmt.messageTime(message.createdAt))
+                .font(.system(size: 10.5))
+                .foregroundColor(m.onSurfaceVariant)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+        }
+        SwipeToQuote {
+            quoteMessage(message)
+        } content: {
+            row(message, previous: index > 0 ? list[index - 1] : nil,
+                proxy: proxy, fresh: freshSeqs.contains(message.seq))
+        }
+        .contentShape(Rectangle())
+        .contextMenu { menu(message) }
+        .background(flashBackdrop(for: message))
+        .id(message.id)
+    }
+
+    /// 点引用跳过来时，给原消息闪一层底色，眼睛跟得上
+    @ViewBuilder
+    private func flashBackdrop(for message: Message) -> some View {
+        let on = flashSeq == message.seq
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(m.primary.opacity(on ? (flashPulse ? 0.20 : 0.05) : 0))
+            .padding(.horizontal, -6)
+            .padding(.vertical, -3)
     }
 
     private func row(_ message: Message, previous: Message?,
