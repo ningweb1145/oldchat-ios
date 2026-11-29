@@ -34,6 +34,9 @@ struct ChatView: View {
     @State private var backFloorSeq = 0
     /// 正在被程序化滚回底部：这期间忽略观察器的“离开底部”判定
     @State private var jumping = false
+    /// 程序化滚动的保护截止时间 + 令牌，用户一动手就作废
+    @State private var autoScrollUntil = Date.distantPast
+    @State private var stickToken = 0
 
     private var list: [Message] { store.messages[chatID] ?? [] }
 
@@ -72,29 +75,39 @@ struct ChatView: View {
                             }
                     }
                     .background(
-                        ScrollBottomObserver { distance in
-                            if jumping {
-                                if distance < 24 {
-                                    jumping = false
-                                    backFloorSeq = 0
-                                    if !followBottom {
-                                        withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
+                        ScrollBottomObserver(
+                            onScroll: { distance, userMoved in
+                                // 程序化滚动（进会话/发消息/点按钮）期间不判定，
+                                // 否则“刚开始滚”的那一瞬间就会被当成离开底部。
+                                if jumping || Date() < autoScrollUntil {
+                                    if distance < 24 {
+                                        jumping = false
+                                        backFloorSeq = 0
+                                        if !followBottom {
+                                            withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
+                                        }
                                     }
+                                    return
                                 }
-                                return
+                                if followBottom {
+                                    // 只认“用户真的拖动过”，图片撑高不算
+                                    guard userMoved, distance > 30 else { return }
+                                    backFloorSeq = list.last?.seq ?? 0
+                                    stickToken += 1          // 作废还没执行的重试
+                                    autoScrollUntil = .distantPast
+                                    withAnimation(.easeOut(duration: 0.16)) { followBottom = false }
+                                } else {
+                                    guard distance < 24 else { return }
+                                    backFloorSeq = 0
+                                    withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
+                                }
+                            },
+                            onUserPan: {
+                                // 用户一上手，立刻放弃后续的程序化滚动
+                                stickToken += 1
+                                autoScrollUntil = .distantPast
                             }
-                            // 滞回：贴底 24pt 内算在底部，离开 90pt 才算真的往上翻了，
-                            // 这样图片撑高、输入区伸缩不会把按钮闪出来。
-                            if followBottom {
-                                guard distance > 90 else { return }
-                                backFloorSeq = list.last?.seq ?? 0
-                                withAnimation(.easeOut(duration: 0.16)) { followBottom = false }
-                            } else {
-                                guard distance < 24 else { return }
-                                backFloorSeq = 0
-                                withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
-                            }
-                        }
+                        )
                     )
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
@@ -106,9 +119,7 @@ struct ChatView: View {
                 // 首次进入时缓存先到、网络后到，条数会跳两次；
                 // LazyVStack 的布局又比数据晚一拍，只在 onAppear 滚一次经常落空，
                 // 所以这里按几个时间点重复校准。
-                .onChange(of: list.count) { _ in
-                    stick(proxy, animated: true)
-                }
+                // 只有尾部多出新消息才跟随；往前翻历史（头部插入）绝不滚动
                 .onChange(of: list.last?.seq ?? 0) { _ in
                     if followBottom { stick(proxy, animated: true) }
                 }
@@ -541,7 +552,8 @@ struct ChatView: View {
             : (message.senderName.isEmpty ? name(for: message.senderID) : message.senderName)
         var text = message.previewText
         if text.count > 120 { text = String(text.prefix(120)) + "…" }
-        quoteDraft = QuoteInfo(name: who, text: text, uid: message.senderID)
+        quoteDraft = QuoteInfo(name: who, text: text, uid: message.senderID,
+                               id: message.id, type: message.quoteTypeName)
     }
 
     /// 列表顶部：滚动到这里自动往前翻一页
@@ -585,10 +597,13 @@ struct ChatView: View {
 
     /// 沉到底部：多点重试，避开 LazyVStack 布局未完成的那一瞬间
     private func stick(_ proxy: ScrollViewProxy, animated: Bool) {
-        let steps: [Double] = [0, 0.10, 0.30, 0.60, 1.00]
+        stickToken += 1
+        let token = stickToken
+        autoScrollUntil = Date().addingTimeInterval(1.2)
+        let steps: [Double] = [0, 0.10, 0.30, 0.60]
         for (i, delay) in steps.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard followBottom else { return }
+                guard token == stickToken, followBottom else { return }
                 if animated && i == steps.count - 1 {
                     withAnimation(.easeOut(duration: 0.18)) {
                         proxy.scrollTo("bottom", anchor: .bottom)
@@ -949,23 +964,31 @@ struct SwipeToQuote<Content: View>: View {
 /// 这里挂一个透明探针，顺着 superview 找到底层的 UIScrollView，
 /// 直接观察 offset / contentSize，回调「距离底部还有多远」。
 struct ScrollBottomObserver: UIViewRepresentable {
-    var onChange: (CGFloat) -> Void
+    /// (距离底部, 这次变化是不是用户拖动造成的)
+    var onScroll: (CGFloat, Bool) -> Void
+    var onUserPan: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> ProbeView {
         let v = ProbeView()
-        v.onChange = onChange
+        v.onScroll = onScroll
+        v.onUserPan = onUserPan
         return v
     }
 
     func updateUIView(_ uiView: ProbeView, context: Context) {
-        uiView.onChange = onChange
+        uiView.onScroll = onScroll
+        uiView.onUserPan = onUserPan
     }
 
     final class ProbeView: UIView {
-        var onChange: ((CGFloat) -> Void)?
+        var onScroll: ((CGFloat, Bool) -> Void)?
+        var onUserPan: (() -> Void)?
         private weak var scroll: UIScrollView?
         private var offsetToken: NSKeyValueObservation?
         private var sizeToken: NSKeyValueObservation?
+        private var dragging = false
+        private var lastOffset: CGFloat = -1
+        private var lastSize: CGFloat = -1
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -986,6 +1009,7 @@ struct ScrollBottomObserver: UIViewRepresentable {
             sizeToken = sv.observe(\.contentSize, options: [.new]) { [weak self] sv, _ in
                 self?.report(sv)
             }
+            sv.panGestureRecognizer.addTarget(self, action: #selector(pan(_:)))
             report(sv)
         }
 
@@ -998,15 +1022,30 @@ struct ScrollBottomObserver: UIViewRepresentable {
             return nil
         }
 
+        @objc private func pan(_ g: UIPanGestureRecognizer) {
+            switch g.state {
+            case .began:
+                if let onUserPan { DispatchQueue.main.async { onUserPan() } }
+            default:
+                break
+            }
+        }
+
         private func report(_ sv: UIScrollView) {
             let inset = sv.adjustedContentInset
             let visible = sv.bounds.height - inset.top - inset.bottom
             guard visible > 0 else { return }
             let offset = sv.contentOffset.y + inset.top
-            let distance = sv.contentSize.height - offset - visible
-            let value = max(0, distance)
-            // 一律异步回调：avoid "Modifying state during view update"
-            DispatchQueue.main.async { [weak self] in self?.onChange?(value) }
+            let content = sv.contentSize.height
+            let distance = max(0, content - offset - visible)
+
+            // 内容高度变化（图片加载完）会改变距离，但那不是用户在滚
+            let moved = lastOffset >= 0 && abs(offset - lastOffset) > 0.5
+            lastOffset = offset
+            lastSize = content
+
+            // 一律异步回调，避免 "Modifying state during view update"
+            DispatchQueue.main.async { [weak self] in self?.onScroll?(distance, moved) }
         }
     }
 }

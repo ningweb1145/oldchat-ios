@@ -135,6 +135,18 @@ struct Message: Identifiable, Equatable {
 
     var isRedPacket: Bool { type == 5 && !deleted }
 
+    /// 引用信封里 `type` 用的是字符串，和官方客户端的 msgType 一致
+    var quoteTypeName: String {
+        switch type {
+        case 2: return "image"
+        case 3: return "voice"
+        case 4: return "resource"
+        case 5: return "red_packet"
+        case 6: return "system"
+        default: return "text"
+        }
+    }
+
     /// 红包消息的 body 是 JSON：{ "text": 标题, "packet_id": "..." }
     var redPacketBody: [String: Any] {
         guard let data = body.data(using: .utf8),
@@ -265,16 +277,26 @@ struct QuoteInfo: Equatable {
     var name: String
     var text: String
     var uid: Int
+    /// 被引用消息的 id（`chat_id:seq`），官方客户端会带上，服务端按它做跳转
+    var id: String = ""
+    /// 被引用消息的类型：text / image / voice / resource / red_packet / system
+    var type: String = "text"
 }
 
-/// 发送引用消息：正文是 `{"text":"…","quote":{"from_uid":…,"from_name":"…","text":"…"}}`
+/// 引用消息的信封，严格对齐官方安卓端的构造（ChatPage 发送前的 mQuoteDraft 分支）：
+/// `{"v":2,"text":"正文","quote":{"id":"chat:seq","from_uid":"uid","from_name":"名字","type":"text","text":"被引用的内容"}}`
+/// 少了 `v` / `id` / `type`，或在 `from_uid` 里塞数字，服务端都会当成非法结构丢掉。
 enum Rich {
     static func encode(text: String, quote: QuoteInfo?) -> String {
         guard let q = quote, !(q.name.isEmpty && q.text.isEmpty) else { return text }
-        var quoteObj: [String: Any] = ["from_name": q.name, "text": q.text]
-        if q.uid > 0 { quoteObj["from_uid"] = q.uid }
-        let obj: [String: Any] = ["text": text, "quote": quoteObj]
-        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+        var quoteObj: [String: Any] = [:]
+        if !q.id.isEmpty { quoteObj["id"] = q.id }
+        if q.uid > 0 { quoteObj["from_uid"] = String(q.uid) }
+        quoteObj["from_name"] = q.name
+        quoteObj["type"] = q.type
+        quoteObj["text"] = q.text
+        let obj: [String: Any] = ["v": 2, "text": text, "quote": quoteObj]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj), 
               let out = String(data: data, encoding: .utf8) else { return text }
         return out
     }
