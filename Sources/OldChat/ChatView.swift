@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var packet: String?
     @State private var viewer: String?
     @State private var showAttach = false
+    @State private var showCardPicker = false
     @State private var keyboardUp = false
     @State private var profileTarget: ProfileTarget?
     @State private var openedForward: ForwardBundle?
@@ -137,6 +138,12 @@ struct ChatView: View {
         .sheet(item: $profileTarget) { target in
             UserProfileSheet(uid: target.uid, name: target.name, avatar: target.avatar)
                 .environmentObject(store)
+        }
+        .sheet(isPresented: $showCardPicker) {
+            CardPickerView { card in
+                store.sendCard(card, to: chatID)
+            }
+            .environmentObject(store)
         }
         .sheet(item: $groupCard) { card in
             GroupCardSheet(card: card) { id, name in
@@ -648,6 +655,7 @@ struct ChatView: View {
                 .default(Text("文件")) { showFile = true },
                 .default(Text("语音")) { showVoice = true },
                 .default(Text("红包")) { showRed = true },
+                .default(Text("名片")) { showCardPicker = true },
                 .cancel(Text("取消")),
             ])
         }

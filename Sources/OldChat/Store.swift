@@ -577,6 +577,36 @@ final class Store: ObservableObject {
         }
     }
 
+    /// 发名片：type=7，body 是 `{"card":{...}}`，和收到的名片消息同一套结构。
+    /// 服务端只负责原样转发，接收方按 kind + id 去拉资料。
+    func sendCard(_ card: CardInfo, to chatID: Int) {
+        guard card.id > 0, !card.kind.isEmpty else {
+            show("这张名片信息不完整")
+            return
+        }
+        var inner: [String: Any] = ["kind": card.kind, "id": String(card.id)]
+        if !card.name.isEmpty { inner["name"] = card.name }
+        if !card.ncuid.isEmpty { inner["ncuid"] = card.ncuid }
+        if !card.avatar.isEmpty { inner["avatar"] = card.avatar }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["card": inner]),
+              let body = String(data: data, encoding: .utf8) else {
+            show("名片生成失败")
+            return
+        }
+        Task {
+            do {
+                if let message = try await Api.sendRich(chatID: chatID, type: 7, body: body) {
+                    await MainActor.run { self.append(message) }
+                } else {
+                    self.loadHistory(chatID: chatID)
+                }
+                await MainActor.run { self.bump(chatID: chatID, preview: "[名片] \(card.display)") }
+            } catch {
+                await MainActor.run { self.show(error.localizedDescription) }
+            }
+        }
+    }
+
     func sendImage(_ image: UIImage, to chatID: Int, done: @escaping (String?) -> Void) {
         Task {
             do {
