@@ -148,7 +148,8 @@ actor Rpc {
     // MARK: - 调用
 
     func call(_ method: String, _ params: [String: Any] = [:],
-              token: String? = nil, attempt: Int = 0) async throws -> [String: Any] {
+              token: String? = nil, attempt: Int = 0,
+              relogin: Bool = true) async throws -> [String: Any] {
         var s = try await ensure()
 
         var payload: [String: Any] = [
@@ -175,7 +176,9 @@ actor Rpc {
                 throw RpcError.flood(Self.floodSeconds(text))
             }
             if code == 401 || code == 403 {
-                if text.contains("UNAUTHORIZED") { throw RpcError.unauthorized }
+                if text.contains("UNAUTHORIZED") || code == 401 {
+                    return try await recover(method, params, attempt: attempt, allow: relogin)
+                }
                 throw RpcError.http(code, text)
             }
             throw RpcError.http(code, text)
@@ -222,13 +225,38 @@ actor Rpc {
             return try await call(method, params, token: token, attempt: attempt + 1)
         }
         if code == "UNAUTHORIZED" {
-            throw RpcError.unauthorized
+            return try await recover(method, params, attempt: attempt, allow: relogin)
         }
         throw RpcError.api(code, first["msg"] as? String ?? "")
     }
 
+    /// 令牌失效的统一出口：先试静默重登，成功就重放原请求；失败才真正登出。
+    /// `allow == false` 时说明这条请求本身是 auth.login，不能再触发重登（否则递归）。
+    private func recover(_ method: String, _ params: [String: Any],
+                         attempt: Int, allow: Bool) async throws -> [String: Any] {
+        guard allow else {
+            NotificationCenter.default.post(name: .oldchatAuthExpired, object: nil)
+            throw RpcError.unauthorized
+        }
+        let outcome = await AuthKeeper.shared.relogin()
+        switch outcome {
+        case .refreshed(let token):
+            WireLog.shared.add("\(method) · 令牌过期，已静默重登")
+            return try await call(method, params, token: token, attempt: attempt, relogin: false)
+
+        case .rejected:
+            NotificationCenter.default.post(name: .oldchatAuthExpired, object: nil)
+            throw RpcError.unauthorized
+
+        case .failed(let error):
+            // 网络抖动不是登录失效，别把用户踢回登录页
+            throw error
+        }
+    }
+
     /// 一次带多条，返回与 calls 顺序一致的 (ok, result/error)
-    func batch(_ calls: [(String, [String: Any])], token: String?) async throws -> [[String: Any]] {
+    func batch(_ calls: [(String, [String: Any])], token: String?,
+               relogin: Bool = true) async throws -> [[String: Any]] {
         var s = try await ensure()
         let list: [[String: Any]] = calls.enumerated().map { idx, item in
             ["id": idx + 1, "m": item.0, "p": item.1]
@@ -249,6 +277,26 @@ actor Rpc {
             throw RpcError.malformed("批量返回结构不对（\(resp.count) 字节）\(previewText(plain, limit: 120))")
         }
         WireLog.shared.add("batch(\(calls.count)) · \(resp.count)B · \(results.count) 条")
+
+        // 批里任意一条是 UNAUTHORIZED，说明整批令牌都过期了，重登后重放
+        let expired = results.contains { ($0["err"] as? String) == "UNAUTHORIZED" }
+        if expired {
+            guard relogin else {
+                NotificationCenter.default.post(name: .oldchatAuthExpired, object: nil)
+                throw RpcError.unauthorized
+            }
+            let outcome = await AuthKeeper.shared.relogin()
+            switch outcome {
+            case .refreshed(let fresh):
+                WireLog.shared.add("batch(\(calls.count)) · 令牌过期，已静默重登")
+                return try await batch(calls, token: fresh, relogin: false)
+            case .rejected:
+                NotificationCenter.default.post(name: .oldchatAuthExpired, object: nil)
+                throw RpcError.unauthorized
+            case .failed(let error):
+                throw error
+            }
+        }
         return results
     }
 

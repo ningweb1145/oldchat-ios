@@ -11,6 +11,11 @@ struct UserProfile {
     var title: String = ""
     var reputation: Int = 0
     var coins: Int = 0
+    /// 1.0.40 起 `users.profile` 直接告诉你关系，不用再拿 friends.list 比对
+    var isFriend: Bool = false
+    var isSelf: Bool = false
+    var checkedInToday: Bool = false
+    var scratchLeft: Int = 0
 
     var display: String { nickname.isEmpty ? (username.isEmpty ? "用户\(uid)" : username) : nickname }
 
@@ -32,6 +37,9 @@ struct UserProfile {
         u.title = raw.firstString("user_title", "title")
         u.reputation = raw.firstInt("reputation_score", "reputation")
         u.coins = raw.firstInt("coin_balance", "coins")
+        u.isFriend = raw.b("is_friend")
+        u.checkedInToday = raw.b("checked_in_today")
+        u.scratchLeft = raw.firstInt("scratch_remaining", "scratch_left")
         return u
     }
 }
@@ -49,9 +57,22 @@ struct Dialog: Identifiable, Equatable {
     var topSeq: Int
     var peerID: Int
     var memberCount: Int
+    /// 1.0.40 新增：免打扰 / 折叠 / 对方已读到哪 / 群是否开启入群审批
+    var muted: Bool = false
+    var muteUntil: Int = 0
+    var folded: Bool = false
+    var outboxReadSeq: Int = 0
+    var joinApproval: Bool = false
 
     var id: Int { chatID }
     var isGroup: Bool { type == 2 }
+    /// 免打扰是否仍在生效：mute_until = 0 表示永久
+    var isMuted: Bool {
+        guard muted else { return false }
+        if muteUntil <= 0 { return true }
+        let ms = muteUntil > 1_000_000_000_000 ? muteUntil / 1000 : muteUntil
+        return Date().timeIntervalSince1970 < Double(ms)
+    }
     /// 列表用：服务端没给标题时不硬造名字，交给详情页补
     var displayTitle: String { title.isEmpty ? "会话 \(chatID)" : title }
     var initials: String { displayTitle.isEmpty ? "#" : String(displayTitle.prefix(1)) }
@@ -62,6 +83,8 @@ struct Dialog: Identifiable, Equatable {
         guard cid > 0 else { return nil }
         let ms = jsonDouble(raw["activity_ms"]) ?? jsonDouble(raw["last_msg_at"]) ?? 0
         let kind = raw.firstInt("type", "chat_type")
+        // 1.0.40 把免打扰/折叠拍平进了会话项，也可能包在 dialog_settings 里
+        let settings = raw.o("dialog_settings") ?? [:]
         return Dialog(chatID: cid,
                       type: kind == 0 ? 1 : kind,
                       title: raw.firstString("title", "name"),
@@ -73,7 +96,12 @@ struct Dialog: Identifiable, Equatable {
                       pinned: raw.b("pinned"),
                       topSeq: raw.firstInt("top_seq", "max_seq"),
                       peerID: raw.firstInt("peer_user_id", "peer_uid", "peer_id"),
-                      memberCount: raw.firstInt("member_count", "members"))
+                      memberCount: raw.firstInt("member_count", "members"),
+                      muted: raw.b("muted") || settings.b("muted"),
+                      muteUntil: raw.firstInt("mute_until") != 0 ? raw.firstInt("mute_until") : settings.firstInt("mute_until"),
+                      folded: raw.b("folded") || settings.b("folded"),
+                      outboxReadSeq: raw.firstInt("outbox_read_seq", "read_seq"),
+                      joinApproval: raw.b("join_approval"))
     }
 
 
@@ -143,7 +171,53 @@ struct Message: Identifiable, Equatable {
         case 4: return "resource"
         case 5: return "red_packet"
         case 6: return "system"
+        case 7: return "card"
         default: return "text"
+        }
+    }
+
+    // MARK: - 名片（1.0.40 新增 type=7）
+
+    /// body 形如 `{"card":{"kind":"user","id":"10001","ncuid":"…","name":"…"}}`
+    var card: CardInfo? {
+        guard type == 7, !deleted else { return nil }
+        let inner = rich["card"] as? [String: Any] ?? rich
+        let kind = inner.firstString("kind", "type").lowercased()
+        var id = inner.firstInt("id", "user_id", "chat_id", "uid")
+        if id == 0 { id = Int(inner.firstString("id", "user_id", "chat_id")) ?? 0 }
+        let name = inner.firstString("name", "display_name", "nickname", "title")
+        // 没有 kind 也没有 id 的，说明不是名片，别硬渲染
+        guard !kind.isEmpty || id > 0 || !name.isEmpty else { return nil }
+        return CardInfo(kind: kind.isEmpty ? "user" : kind,
+                        id: id,
+                        ncuid: inner.firstString("ncuid", "uid_code"),
+                        name: name,
+                        avatar: inner.firstString("avatar", "avatar_url"),
+                        title: inner.firstString("title", "user_title"),
+                        subtitle: inner.firstString("subtitle"),
+                        memberCount: inner.firstInt("member_count"))
+    }
+
+    var isCard: Bool { card != nil }
+
+    /// 图片原始尺寸：服务端从 1.0.40 起在 ext.extra 里给 w/h，用来在下载前占位
+    var imageSize: CGSize? {
+        let extra = (rich["ext"] as? [String: Any]).flatMap { $0["extra"] as? [String: Any] } ?? [:]
+        let w = extra.firstInt("w", "width")
+        let h = extra.firstInt("h", "height")
+        guard w > 0, h > 0 else { return nil }
+        return CGSize(width: w, height: h)
+    }
+
+    /// @ 了哪些人
+    var mentions: [Int] {
+        guard let ext = rich["ext"] as? [String: Any],
+              let list = ext["mentions"] as? [Any] else { return [] }
+        return list.compactMap { item -> Int? in
+            if let n = item as? Int { return n }
+            if let n = item as? NSNumber { return n.intValue }
+            if let s = item as? String { return Int(s) }
+            return nil
         }
     }
 
@@ -212,7 +286,7 @@ struct Message: Identifiable, Equatable {
         case 4: return "[文件] \(body)"
         case 5: return "[红包]"
         case 6: return displayText
-        case 7: return "[聊天记录]"
+        case 7: return card.map { "[名片] \($0.name)" } ?? "[名片]"
         default:
             if let q = quoted { return "引用 \(q.name)：\(q.text)" }
             return displayText
@@ -253,7 +327,8 @@ struct Message: Identifiable, Equatable {
             case "resource", "file": kind = 4
             case "red_packet", "redpacket": kind = 5
             case "system": kind = 6
-            case "forward": kind = 7
+            case "card": kind = 7
+            case "forward", "forward_v2": kind = 1
             default: kind = 1
             }
         }
@@ -271,6 +346,22 @@ struct Message: Identifiable, Equatable {
                        createdAt: Date(timeIntervalSince1970: created > 0 ? (created > 1_000_000_000_000 ? created / 1000 : created) : Date().timeIntervalSince1970),
                        durationMS: extra.firstInt("duration_ms", "duration"))
     }
+}
+
+/// 名片消息（type=7）。官方 `ChatModels.extractCard()` 的字段集合。
+struct CardInfo: Equatable {
+    /// user / group
+    var kind: String
+    var id: Int
+    var ncuid: String
+    var name: String
+    var avatar: String
+    var title: String
+    var subtitle: String
+    var memberCount: Int
+
+    var isGroup: Bool { kind == "group" }
+    var display: String { name.isEmpty ? (isGroup ? "群聊" : "用户") : name }
 }
 
 struct QuoteInfo: Equatable {

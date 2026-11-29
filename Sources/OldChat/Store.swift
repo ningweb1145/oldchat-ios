@@ -88,6 +88,11 @@ final class Store: ObservableObject {
                 Rpc.shared.setBase(Prefs.baseURL)
             }
             if Prefs.loggedIn {
+                // 冷启动时 JWT 往往已经过期（有效期 7 天），先静默换一枚新的，
+                // 否则首屏那几个请求会全部 401，界面空白好几秒
+                if AuthKeeper.tokenExpired {
+                    _ = await AuthKeeper.shared.relogin()
+                }
                 await self.refreshAll()
                 Live.shared.start()
                 self.startPolling()
@@ -140,9 +145,23 @@ final class Store: ObservableObject {
 
     private func forceLogout() {
         stopPolling()
+        Live.shared.stop()
         Prefs.clearAccount()
         reset()
-        show("登录已失效，请重新登录")
+        // 凭证还在就再试一次：服务端临时抽风时能原地恢复。
+        // 账号密码真错了的话 AuthKeeper 已经把凭证删了，这里 hasCredential 为 false。
+        Task {
+            let outcome = await AuthKeeper.shared.relogin()
+            if Vault.hasCredential, case .refreshed = outcome {
+                await MainActor.run { self.loggedIn = Prefs.loggedIn }
+                await self.refreshAll()
+                Live.shared.start()
+                self.startPolling()
+                await MainActor.run { self.show("网络恢复了，已自动重新登录") }
+                return
+            }
+            await MainActor.run { self.show("登录已失效，请重新登录") }
+        }
     }
 
     private func reset() {
@@ -310,25 +329,7 @@ final class Store: ObservableObject {
             var needsDialogs = false
 
             for event in d.events {
-                let kind = jsonInt(event["kind"]) ?? 0
-                switch kind {
-                case 1:
-                    if let raw = event.o("payload")?.o("message") {
-                        let cid = jsonInt(raw["chat_id"]) ?? jsonInt(event["chat_id"]) ?? 0
-                        if cid > 0, let m = Message.from(raw, chatID: cid, myUID: Prefs.uid, type: "group") {
-                            await MainActor.run { self.append(m) }
-                            needsDialogs = true
-                        }
-                    }
-                case 4:
-                    needsDialogs = true
-                case 8:
-                    await loadRequests()
-            // 头像换址放到后台，别挡着界面先渲染
-            Task { await self.prefetchAvatars() }
-                default:
-                    needsDialogs = true
-                }
+                if await applyEvent(event) { needsDialogs = true }
             }
 
             for raw in d.messages {
@@ -707,12 +708,46 @@ final class Store: ObservableObject {
             }
 
         case "upd":
-            if let pts = jsonInt(event["pts"]) { Prefs.pts = pts }
-            Task { await loadDialogs() }
+            // 1.0.40 起服务端把增量事件打包成 {"type":"upd","pts":N,"events":[{kind:…}]}
+            let pts = jsonInt(event["pts"]) ?? 0
+            let events = (event["events"] as? [[String: Any]]) ?? []
+            if pts > 0 {
+                // pts 断档：中间漏了事件，补一次差量，别每包都补
+                let gap = Prefs.pts > 0 && pts > Prefs.pts + 1
+                Prefs.pts = pts
+                if gap { Task { await self.pollDifference() } }
+            }
+            if events.isEmpty {
+                Task { await self.loadDialogs() }
+            } else {
+                Task {
+                    var needDialogs = false
+                    for e in events {
+                        if await self.applyEvent(e) { needDialogs = true }
+                    }
+                    if needDialogs { await self.loadDialogs() }
+                }
+            }
+
+        case "read_outbox":
+            if let chatID = jsonInt(event["chat_id"]) {
+                let seq = jsonInt(event["read_seq"]) ?? 0
+                markOutboxRead(chatID, seq: seq)
+            }
 
         case "error":
             if (event["err"] as? String) == "UNAUTHORIZED" {
-                NotificationCenter.default.post(name: .oldchatAuthExpired, object: nil)
+                // 先试静默重登，成功就重连 WS；失败才是真的失效
+                Task {
+                    let outcome = await AuthKeeper.shared.relogin()
+                    switch outcome {
+                    case .refreshed:
+                        Live.shared.stop()
+                        Live.shared.start()
+                    default:
+                        NotificationCenter.default.post(name: .oldchatAuthExpired, object: nil)
+                    }
+                }
             }
 
         case "presence", "pong":
@@ -721,6 +756,117 @@ final class Store: ObservableObject {
         default:
             break
         }
+    }
+
+    // MARK: - 增量事件（1.0.40）
+
+    /// `upd.events[]` 与 `sync.getDifference` 的 `events[]` 是同一套结构，统一走这里。
+    /// 返回 true 表示建议刷新会话列表（预览/排序变了）。
+    @discardableResult
+    private func applyEvent(_ event: [String: Any]) async -> Bool {
+        let kind = jsonInt(event["kind"]) ?? 0
+        let cid = jsonInt(event["chat_id"]) ?? 0
+        switch kind {
+        case 1:
+            // 新消息：WS 里在顶层 message，差量接口里可能包在 payload.message
+            guard let raw = event.o("message") ?? event.o("payload")?.o("message") else { return false }
+            let chatID = jsonInt(raw["chat_id"]) ?? cid
+            guard chatID > 0 else { return false }
+            var item = raw
+            if item["chat_id"] == nil { item["chat_id"] = chatID }
+            if item["sender"] == nil, let sender = event.o("sender") { item["sender"] = sender }
+            guard let m = Message.from(item, chatID: chatID, myUID: Prefs.uid, type: "group") else { return false }
+            await MainActor.run {
+                self.append(m)
+                self.typing[chatID] = nil
+                self.bump(chatID: chatID, preview: m.previewText)
+            }
+            return true
+
+        case 2:
+            // 本端已在别处读过：未读清零
+            guard cid > 0 else { return false }
+            await MainActor.run { self.clearUnread(cid) }
+            return true
+
+        case 3:
+            // 对方已读到 seq，双勾变蓝
+            guard cid > 0 else { return false }
+            let seq = jsonInt(event["read_seq"]) ?? 0
+            await MainActor.run { self.markOutboxRead(cid, seq: seq) }
+            return false
+
+        case 4:
+            // 有人 @ 我
+            guard cid > 0 else { return false }
+            await MainActor.run { self.markMention(cid) }
+            return true
+
+        case 7:
+            // 会话设置（免打扰 / 折叠）
+            guard cid > 0 else { return false }
+            let s = event.o("payload") ?? event
+            let muted = s.b("muted")
+            let until = jsonInt(s["mute_until"]) ?? 0
+            let folded = s.b("folded")
+            await MainActor.run { self.applyDialogSettings(cid, muted: muted, muteUntil: until, folded: folded) }
+            return false
+
+        case 8:
+            // 好友申请 / 入群申请 / 举报结果
+            let name = event["event"] as? String ?? ""
+            switch name {
+            case "friend_request":
+                await loadRequests()
+                await MainActor.run { self.show("有人请求添加你为好友") }
+            case "group_join_request":
+                let group = event["group_title"] as? String ?? "群聊"
+                let who = event["applicant_name"] as? String ?? "有人"
+                await MainActor.run { self.show("\(who) 申请加入「\(group)」") }
+            case "group_join_approved":
+                await MainActor.run { self.show("入群申请已通过") }
+                await self.loadDialogs()
+            case "group_join_denied":
+                await MainActor.run { self.show("入群申请未通过") }
+            case "report_result":
+                await MainActor.run { self.show(event["body"] as? String ?? "举报有结果了") }
+            default:
+                await self.loadDialogs()
+            }
+            return true
+
+        default:
+            return true
+        }
+    }
+
+    private func clearUnread(_ chatID: Int) {
+        guard let i = dialogs.firstIndex(where: { $0.chatID == chatID }) else { return }
+        if dialogs[i].unread != 0 || dialogs[i].mentions != 0 {
+            dialogs[i].unread = 0
+            dialogs[i].mentions = 0
+        }
+    }
+
+    private func markOutboxRead(_ chatID: Int, seq: Int) {
+        guard seq > 0, let i = dialogs.firstIndex(where: { $0.chatID == chatID }) else { return }
+        if seq > dialogs[i].outboxReadSeq { dialogs[i].outboxReadSeq = seq }
+    }
+
+    private func markMention(_ chatID: Int) {
+        guard let i = dialogs.firstIndex(where: { $0.chatID == chatID }) else {
+            Task { await loadDialogs() }
+            return
+        }
+        dialogs[i].mentions += 1
+        dialogs[i].unread += 1
+    }
+
+    private func applyDialogSettings(_ chatID: Int, muted: Bool, muteUntil: Int, folded: Bool) {
+        guard let i = dialogs.firstIndex(where: { $0.chatID == chatID }) else { return }
+        dialogs[i].muted = muted
+        dialogs[i].muteUntil = muteUntil
+        dialogs[i].folded = folded
     }
 
     private func append(_ message: Message) {

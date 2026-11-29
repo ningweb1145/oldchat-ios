@@ -4,7 +4,7 @@ struct AuthView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.m3) private var m
 
-    @State private var username = Prefs.username
+    @State private var username = Prefs.lastUsername.isEmpty ? Prefs.username : Prefs.lastUsername
     @State private var password = ""
     @State private var nickname = ""
     @State private var email = ""

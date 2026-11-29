@@ -86,6 +86,12 @@ enum Prefs {
         set { d.set(newValue, forKey: "oc.username") }
     }
 
+    /// 上次登录用的用户名，退出登录时**不清**，用来预填登录框
+    static var lastUsername: String {
+        get { d.string(forKey: "oc.lastUser") ?? "" }
+        set { d.set(newValue, forKey: "oc.lastUser") }
+    }
+
     static var nickname: String {
         get { d.string(forKey: "oc.nickname") ?? "" }
         set { d.set(newValue, forKey: "oc.nickname") }

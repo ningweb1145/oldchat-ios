@@ -49,8 +49,93 @@ extension Api {
         return nil
     }
 
-    static func joinGroup(chatID: Int) async throws {
-        _ = try await Rpc.shared.call("chats.join", ["chat_id": chatID], token: Prefs.token)
+    enum JoinResult {
+        case joined
+        /// 群开了入群审批，申请已提交，等管理员处理
+        case pending(String)
+        case already
+    }
+
+    /// 1.0.40 起 `chats.join` 可能返回 `{"joined":false,"status":"pending"}`，
+    /// 以前一律当成功提示「已加入」，用户进群却是空的。
+    @discardableResult
+    static func joinGroup(chatID: Int, reason: String = "") async throws -> JoinResult {
+        var params: [String: Any] = ["chat_id": chatID]
+        if !reason.isEmpty { params["reason"] = reason }
+        let r = try await Rpc.shared.call("chats.join", params, token: Prefs.token)
+        if r.b("joined") { return .joined }
+        if r.b("is_member") { return .already }
+        let status = r.firstString("status")
+        if status == "pending" { return .pending(r.firstString("reason", "msg")) }
+        return .joined
+    }
+
+    /// 陌生人看群：只回 name / member_count / join_approval / is_member / join_pending，
+    /// 拿不到成员列表，别和 `chats.getInfo` 混用。
+    struct GroupPreview {
+        var chatID: Int = 0
+        var name: String = ""
+        var avatar: String = ""
+        var memberCount: Int = 0
+        var joinApproval: Bool = false
+        var dissolved: Bool = false
+        var isMember: Bool = false
+        var joinPending: Bool = false
+    }
+
+    static func groupPreview(chatID: Int) async throws -> GroupPreview {
+        let r = try await Rpc.shared.call("chats.preview", ["chat_id": chatID], token: Prefs.token)
+        var p = GroupPreview()
+        p.chatID = r.firstInt("chat_id")
+        if p.chatID == 0 { p.chatID = chatID }
+        p.name = r.firstString("name", "title")
+        p.avatar = r.firstString("avatar_url", "avatar")
+        p.memberCount = r.firstInt("member_count")
+        p.joinApproval = r.b("join_approval")
+        p.dissolved = r.b("dissolved")
+        p.isMember = r.b("is_member")
+        p.joinPending = r.b("join_pending")
+        return p
+    }
+
+    /// 群主/管理员处理入群申请
+    static func reviewJoinRequest(requestID: Int, accept: Bool) async throws {
+        _ = try await Rpc.shared.call("chats.reviewJoinRequest",
+                                      ["request_id": requestID, "accept": accept], token: Prefs.token)
+    }
+
+    struct JoinRequest: Identifiable {
+        var id: Int          // request_id
+        var uid: Int
+        var name: String
+        var avatar: String
+        var reason: String
+        var createdAt: Date
+    }
+
+    static func joinRequests(chatID: Int) async throws -> [JoinRequest] {
+        let r = try await Rpc.shared.call("chats.joinRequests", ["chat_id": chatID], token: Prefs.token)
+        return r.arr("requests").compactMap { item in
+            let rid = item.firstInt("request_id", "id")
+            guard rid > 0 else { return nil }
+            let sec = jsonDouble(item["created_at"]) ?? 0
+            return JoinRequest(id: rid,
+                               uid: item.firstInt("user_id", "uid"),
+                               name: item.firstString("display_name", "nickname", "username"),
+                               avatar: item.firstString("avatar_url"),
+                               reason: item.firstString("reason"),
+                               createdAt: Date(timeIntervalSince1970: sec > 1_000_000_000_000 ? sec / 1000 : sec))
+        }
+    }
+
+    /// 会话免打扰 / 折叠
+    static func setDialogSettings(chatID: Int, muted: Bool? = nil, muteUntil: Int? = nil,
+                                  folded: Bool? = nil) async throws {
+        var params: [String: Any] = ["chat_id": chatID]
+        if let muted { params["muted"] = muted }
+        if let muteUntil { params["mute_until"] = muteUntil }
+        if let folded { params["folded"] = folded }
+        _ = try await Rpc.shared.call("dialogs.setSettings", params, token: Prefs.token)
     }
 
     static func leaveGroup(chatID: Int) async throws {

@@ -51,8 +51,9 @@ extension Api {
 
     @discardableResult
     static func createCustomTitle(text: String, color: String) async throws -> TitleItem? {
+        // 1.0.40 把参数名从 text 改成了 name，两个都带，老服务端也吃得下
         let r = try await Rpc.shared.call("titles.createCustom",
-                                          ["text": text, "color": color], token: Prefs.token)
+                                          ["name": text, "text": text, "color": color], token: Prefs.token)
         return TitleItem.from(r.o("title") ?? r)
     }
 }

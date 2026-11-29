@@ -31,7 +31,11 @@ enum Api {
             "client_version": "1.0.0-ocnext",
         ]
         let r = try await Rpc.shared.call("auth.login", params)
-        return try save(r)
+        let profile = try save(r)
+        // 服务端没有 refresh 接口，想无感续期只能把密码留在 Keychain
+        Vault.save(username: username, password: password)
+        await AuthKeeper.shared.noteLoginSuccess()
+        return profile
     }
 
     /// 1.0.28 起注册强制校验邮箱，`EMAIL_REQUIRED` / `EMAIL_DOMAIN_NOT_ALLOWED`
@@ -52,7 +56,10 @@ enum Api {
         if !emailCode.isEmpty { params["email_code"] = emailCode }
 
         let r = try await Rpc.shared.call("auth.register", params)
-        return try save(r)
+        let profile = try save(r)
+        Vault.save(username: username, password: password)
+        await AuthKeeper.shared.noteLoginSuccess()
+        return profile
     }
 
     /// 注册 / 找回密码用的邮箱验证码
@@ -93,7 +100,9 @@ enum Api {
     }
 
     static func logout() async {
-        _ = try? await Rpc.shared.call("auth.logout", [:], token: token())
+        _ = try? await Rpc.shared.call("auth.logout", [:], token: token(), relogin: false)
+        // 主动退出：连 Keychain 里的凭证一起删，下次必须手动登录
+        await AuthKeeper.shared.invalidate(reason: .manual)
         Prefs.clearAccount()
     }
 

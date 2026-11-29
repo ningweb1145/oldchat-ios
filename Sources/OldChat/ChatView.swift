@@ -375,6 +375,12 @@ struct ChatView: View {
         }
     }
 
+    /// 点名片：个人名片进资料页；群名片暂时只展示（没有群资料页的独立入口）
+    private func openCard(_ card: CardInfo) {
+        guard !card.isGroup, card.id > 0 else { return }
+        profileTarget = ProfileTarget(uid: card.id, name: card.display, avatar: card.avatar)
+    }
+
     @ViewBuilder
     private func content(_ message: Message) -> some View {
         if message.isRedPacket && !message.redPacketID.isEmpty {
@@ -393,6 +399,9 @@ struct ChatView: View {
             ForwardCard(bundle: forward, mine: message.mine) {
                 openedForward = forward
             }
+        } else if let card = message.card {
+            CardBubble(card: card, mine: message.mine)
+                .onTapGesture { openCard(card) }
         } else if message.isImage {
             MessageImage(chatID: message.chatID, mediaID: message.mediaID) { url in
                 viewer = url

@@ -137,6 +137,11 @@ struct ChatsView: View {
                             .font(.system(size: 9))
                             .foregroundColor(m.onSurfaceVariant)
                     }
+                    if dialog.isMuted {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.system(size: 9))
+                            .foregroundColor(m.onSurfaceVariant)
+                    }
                     Spacer(minLength: 4)
                     Text(Fmt.short(dialog.activity))
                         .font(.system(size: 10.5))
@@ -202,10 +207,17 @@ struct JoinGroupView: View {
         busy = true
         Task {
             do {
-                try await Api.joinGroup(chatID: id)
+                let result = try await Api.joinGroup(chatID: id)
                 await MainActor.run {
                     busy = false
-                    store.show("已加入")
+                    switch result {
+                    case .joined:
+                        store.show("已加入")
+                    case .already:
+                        store.show("你已经在这个群里了")
+                    case .pending(let reason):
+                        store.show(reason.isEmpty ? "申请已提交，等待群主审核" : "申请已提交：\(reason)")
+                    }
                     presentation.wrappedValue.dismiss()
                     Task { await store.loadDialogs() }
                 }

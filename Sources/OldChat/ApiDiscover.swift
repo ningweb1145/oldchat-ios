@@ -42,9 +42,11 @@ extension Api {
     }
 
     @discardableResult
-    static func commentMoment(id: Int, body: String) async throws -> MomentComment? {
-        let r = try await Rpc.shared.call("moments.comment",
-                                          ["moment_id": id, "body": body], token: Prefs.token)
+    static func commentMoment(id: Int, body: String, replyTo: Int = 0) async throws -> MomentComment? {
+        var params: [String: Any] = ["moment_id": id, "body": body]
+        // 1.0.40 新增：回复某条评论时带上目标 uid，不带就是普通评论
+        if replyTo > 0 { params["reply_to_user_id"] = replyTo }
+        let r = try await Rpc.shared.call("moments.comment", params, token: Prefs.token)
         return MomentComment.from(r.o("comment") ?? r)
     }
 

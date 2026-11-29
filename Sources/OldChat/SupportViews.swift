@@ -237,6 +237,47 @@ struct VoiceRecorder: View {
 
 // MARK: - 红包（M3）
 
+/// 名片气泡（1.0.40 新增 type=7）
+struct CardBubble: View {
+    let card: CardInfo
+    var mine: Bool
+    @Environment(\.m3) private var m
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Avatar(title: String(card.display.prefix(1)),
+                   tint: Palette.forID(card.id == 0 ? card.name.hashValue : card.id),
+                   size: 40,
+                   url: card.avatar)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(card.display)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(mine ? m.onPrimaryContainer : m.onSurface)
+                    .lineLimit(1)
+                Text(card.isGroup ? "群聊名片" : (card.title.isEmpty ? "个人名片" : card.title))
+                    .font(.system(size: 11))
+                    .foregroundColor(m.onSurfaceVariant)
+                    .lineLimit(1)
+                if !card.subtitle.isEmpty {
+                    Text(card.subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(m.onSurfaceVariant.opacity(0.8))
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .frame(width: 232, alignment: .leading)
+        .background(mine ? m.surfaceHigh : m.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(m.outlineVariant.opacity(0.6), lineWidth: 0.6)
+        )
+    }
+}
+
 struct RedPacketCard: View {
     let title: String
     var mine: Bool
