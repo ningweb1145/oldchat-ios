@@ -24,6 +24,13 @@ struct ChatView: View {
     @State private var viewer: String?
     @State private var showAttach = false
     @State private var showCardPicker = false
+    /// 输入「@」后弹出的成员选择器
+    @State private var showMention = false
+    /// 本条草稿里 @ 了谁（uid 有序），发送时作为 mentions 传给服务端
+    @State private var mentionUIDs: [Int] = []
+    @State private var mentionNames: [Int: String] = [:]
+    /// 上一次的输入，用来判断是不是刚敲了一个 @
+    @State private var lastText = ""
     @State private var keyboardUp = false
     @State private var profileTarget: ProfileTarget?
     @State private var openedForward: ForwardBundle?
@@ -73,6 +80,7 @@ struct ChatView: View {
             store.enter(chatID: chatID)
             store.loadHistory(chatID: chatID, limit: 60)
             store.loadChatTitle(chatID: chatID)
+            if isGroup { store.loadMembers(chatID: chatID) }
             markRead()
         }
         .onDisappear { store.leave(chatID: chatID) }
@@ -138,6 +146,12 @@ struct ChatView: View {
         .sheet(item: $profileTarget) { target in
             UserProfileSheet(uid: target.uid, name: target.name, avatar: target.avatar)
                 .environmentObject(store)
+        }
+        .sheet(isPresented: $showMention) {
+            MentionPickerView(members: store.chatMembers[chatID] ?? []) { member in
+                mentionUser(member.uid, name: member.display)
+            }
+            .environmentObject(store)
         }
         .sheet(isPresented: $showCardPicker) {
             CardPickerView { card in
@@ -428,18 +442,24 @@ struct ChatView: View {
                 if message.mine {
                     Spacer(minLength: 46)
                 } else if previous?.senderID != message.senderID {
-                    Button {
-                        if message.senderID > 0 {
+                    Avatar(title: message.senderName.isEmpty ? "?" : String(message.senderName.prefix(1)),
+                           tint: Palette.forID(message.senderID), size: 34,
+                           url: message.senderAvatar)
+                        .contentShape(Circle())
+                        .onTapGesture {
+                            guard message.senderID > 0 else { return }
                             profileTarget = ProfileTarget(uid: message.senderID,
                                                           name: message.senderName,
                                                           avatar: message.senderAvatar)
                         }
-                    } label: {
-                        Avatar(title: message.senderName.isEmpty ? "?" : String(message.senderName.prefix(1)),
-                               tint: Palette.forID(message.senderID), size: 34,
-                               url: message.senderAvatar)
-                    }
-                    .buttonStyle(PressStyle())
+                        // 长按头像直接把这个人 @ 进输入框，省得再翻成员列表
+                        .onLongPressGesture(minimumDuration: 0.35) {
+                            guard isGroup, message.senderID > 0 else { return }
+                            mentionUser(message.senderID,
+                                        name: message.senderName.isEmpty
+                                            ? name(for: message.senderID)
+                                            : message.senderName)
+                        }
                 } else {
                     Color.clear.frame(width: 34, height: 1)
                 }
@@ -553,9 +573,7 @@ struct ChatView: View {
                     }
                     .buttonStyle(QuoteChipStyle(accent: accent))
                 }
-                Text(message.displayText.isEmpty ? " " : message.displayText)
-                    .font(.system(size: 15))
-                    .foregroundColor(message.mine ? m.onPrimaryContainer : m.onSurface)
+                mentionBody(message)
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 9)
@@ -614,6 +632,16 @@ struct ChatView: View {
 
             TextField("发消息…", text: $text, onCommit: send)
                 .font(.system(size: 15))
+                .onChange(of: text) { value in
+                    // 只在刚敲下 @（长度 +1 且末位是 @）时弹面板，避免退格、粘贴误触
+                    let justTypedAt = value.count == lastText.count + 1
+                        && value.hasSuffix("@") && !lastText.hasSuffix("@")
+                    lastText = value
+                    if justTypedAt, isGroup {
+                        store.loadMembers(chatID: chatID)
+                        showMention = true
+                    }
+                }
                 .padding(.horizontal, 15)
                 .frame(minHeight: 42)
                 .background(m.surfaceHigh)
@@ -675,14 +703,88 @@ struct ChatView: View {
         guard canSend else { return }
         let body = text
         let draft = quoteDraft
+        // 正文里还留着的 @昵称 才算数：退格删掉名字的，uid 也跟着丢掉
+        let activeMentions = mentionUIDs.filter { uid in
+            guard let n = mentionNames[uid], !n.isEmpty else { return false }
+            return body.contains("@\(n)")
+        }
         text = ""
         quoteDraft = nil
+        mentionUIDs = []
+        mentionNames = [:]
+        lastText = ""
         followBottom = true
         backFloorSeq = 0
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         sendPulse = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { sendPulse = false }
-        store.send(body, to: chatID, quote: draft)
+        store.send(body, to: chatID, quote: draft, mentions: activeMentions)
+    }
+
+    // MARK: 艾特
+
+    /// 选人面板挑中 / 长按头像：把「@昵称 」插到光标所在文本末尾。
+    private func mentionUser(_ uid: Int, name: String) {
+        let display = name.isEmpty ? store.displayName(uid) : name
+        var base = text
+        // 刚敲下的那个 @ 已经被面板“消费”了，替换掉它，别出现 @@
+        if base.hasSuffix("@") { base.removeLast() }
+        let needSpace = !base.isEmpty && !base.hasSuffix(" ") && !base.hasSuffix("\n")
+        text = base + (needSpace ? " " : "") + "@\(display) "
+        lastText = text
+        mentionNames[uid] = display
+        if !mentionUIDs.contains(uid) { mentionUIDs.append(uid) }
+        if uid != Prefs.uid {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            store.show("已提醒 \(display) 查看")
+        }
+        showMention = false
+    }
+
+    /// 正文里的 @昵称 单独上色；确认真的是 @ 我时加粗并用主色。
+    private func mentionBody(_ message: Message) -> Text {
+        let raw = message.displayText.isEmpty ? " " : message.displayText
+        let base = message.mine ? m.onPrimaryContainer : m.onSurface
+        let ids = message.mentions
+        guard isGroup, !ids.isEmpty, raw.contains("@") else {
+            return Text(raw).font(.system(size: 15)).foregroundColor(base)
+        }
+
+        let myName = store.displayName(Prefs.uid)
+        let atMe = ids.contains(Prefs.uid) && !myName.isEmpty
+
+        var out = Text("")
+        var buffer = ""
+        var i = raw.startIndex
+        while i < raw.endIndex {
+            let ch = raw[i]
+            if ch == "@" {
+                var j = raw.index(after: i)
+                var name = ""
+                while j < raw.endIndex, !raw[j].isWhitespace, raw[j] != "@" {
+                    name.append(raw[j])
+                    j = raw.index(after: j)
+                }
+                if !name.isEmpty {
+                    if !buffer.isEmpty {
+                        out = out + Text(buffer).font(.system(size: 15)).foregroundColor(base)
+                        buffer = ""
+                    }
+                    let mine = atMe && (name == myName || name.contains(myName))
+                    out = out + Text("@\(name)")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(mine ? m.primary : m.primary.opacity(0.9))
+                    i = j
+                    continue
+                }
+            }
+            buffer.append(ch)
+            i = raw.index(after: i)
+        }
+        if !buffer.isEmpty {
+            out = out + Text(buffer).font(.system(size: 15)).foregroundColor(base)
+        }
+        return out
     }
 
     /// 左滑 / 长按「引用」：把这条消息做成引用草稿

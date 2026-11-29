@@ -29,6 +29,8 @@ final class Store: ObservableObject {
     @Published var typingLabel: [Int: String] = [:]
     /// uid → 昵称池：好友、群成员、历史消息里的作者名、users.get 的返回都往这里放
     @Published var names: [Int: String] = [:]
+    /// chatID → 群成员名单，@ 面板直接读这份缓存
+    @Published var chatMembers: [Int: [ChatMember]] = [:]
     /// chatID → 服务端给的真实标题（会话列表里的 title 可能是空的）
     @Published var chatTitles: [Int: String] = [:]
     /// chatID → 还有没有更早的历史（nil 视为还有）
@@ -286,14 +288,23 @@ final class Store: ObservableObject {
         }
     }
 
-    /// 名字池里查不到时，把这个会话的成员名单拉一次（每会话只拉一次）。
-    /// 群成员的群昵称比 users.get 的全局昵称更贴近聊天里看到的名字。
-    private func resolveChatMembers(_ chatID: Int) {
-        guard !memberFetched.contains(chatID) else { return }
+    /// 群成员名单。@ 面板、正在输入、引用都靠它补名字，每会话只拉一次。
+    /// 群昵称比 users.get 的全局昵称更贴近聊天里看到的名字，优先用群昵称。
+    func loadMembers(chatID: Int, force: Bool = false) {
+        if !force, let list = chatMembers[chatID], !list.isEmpty { return }
+        guard !memberFetched.contains(chatID) || force else { return }
         memberFetched.insert(chatID)
         Task {
-            guard let info = try? await Api.chatInfo(chatID: chatID, withMembers: true) else { return }
+            guard let info = try? await Api.chatInfo(chatID: chatID, withMembers: true) else {
+                await MainActor.run { self.memberFetched.remove(chatID) }
+                return
+            }
             await MainActor.run {
+                // 群主/管理员排前面，@ 的时候更好找
+                self.chatMembers[chatID] = info.members.sorted { a, b in
+                    if a.role != b.role { return a.role > b.role }
+                    return a.display < b.display
+                }
                 for m in info.members where m.uid > 0 && !m.display.isEmpty {
                     self.names[m.uid] = m.display
                 }
@@ -302,6 +313,10 @@ final class Store: ObservableObject {
                 }
             }
         }
+    }
+
+    private func resolveChatMembers(_ chatID: Int) {
+        loadMembers(chatID: chatID)
     }
 
     private func clearTyping(_ chatID: Int) {
@@ -558,14 +573,15 @@ final class Store: ObservableObject {
         MessageCache.save(merged, chatID: chatID)
     }
 
-    func send(_ text: String, to chatID: Int, quote: QuoteInfo? = nil) {
+    func send(_ text: String, to chatID: Int, quote: QuoteInfo? = nil, mentions: [Int] = []) {
         // 先把输入法留下的 U+FFFC 空框之类清掉，再判空
         let body = TextClean.of(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         let encoded = Rich.encode(text: body, quote: quote)
         Task {
             do {
-                if let message = try await Api.sendRich(chatID: chatID, type: 1, body: encoded) {
+                if let message = try await Api.sendRich(chatID: chatID, type: 1, body: encoded,
+                                                        mentions: mentions) {
                     await MainActor.run { self.append(message) }
                 } else {
                     self.loadHistory(chatID: chatID)
