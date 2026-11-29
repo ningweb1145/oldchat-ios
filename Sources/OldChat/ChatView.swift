@@ -56,93 +56,7 @@ struct ChatView: View {
             header
 
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        historyHeader(proxy)
-
-                        ForEach(Array(list.enumerated()), id: \.element.id) { index, message in
-                            messageBlock(message, index: index, proxy: proxy)
-                        }
-                        Color.clear
-                            .frame(height: 1)
-                            .id("bottom")
-                            .onAppear {
-                                followBottom = true
-                                backFloorSeq = 0
-                            }
-                    }
-                    .background(
-                        ScrollBottomObserver(
-                            onScroll: { distance, userMoved in
-                                // 程序化滚动（进会话/发消息/点按钮）期间不判定，
-                                // 否则“刚开始滚”的那一瞬间就会被当成离开底部。
-                                if jumping || Date() < autoScrollUntil {
-                                    if distance < 24 {
-                                        jumping = false
-                                        backFloorSeq = 0
-                                        if !followBottom {
-                                            withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
-                                        }
-                                    }
-                                    return
-                                }
-                                if followBottom {
-                                    // 只认“用户真的拖动过”，图片撑高不算
-                                    guard userMoved, distance > 30 else { return }
-                                    backFloorSeq = list.last?.seq ?? 0
-                                    stickToken += 1          // 作废还没执行的重试
-                                    autoScrollUntil = .distantPast
-                                    withAnimation(.easeOut(duration: 0.16)) { followBottom = false }
-                                } else {
-                                    guard distance < 24 else { return }
-                                    backFloorSeq = 0
-                                    withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
-                                }
-                            },
-                            onUserPan: {
-                                // 用户一上手，立刻放弃后续的程序化滚动
-                                stickToken += 1
-                                autoScrollUntil = .distantPast
-                            }
-                        )
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-                .onAppear {
-                    followBottom = true
-                    stick(proxy, animated: false)
-                }
-                // 首次进入时缓存先到、网络后到，条数会跳两次；
-                // LazyVStack 的布局又比数据晚一拍，只在 onAppear 滚一次经常落空，
-                // 所以这里按几个时间点重复校准。
-                // 只有尾部多出新消息才跟随；往前翻历史（头部插入）绝不滚动
-                .onChange(of: list.last?.seq ?? 0) { _ in
-                    markFreshTail()
-                    if followBottom { stick(proxy, animated: true) }
-                }
-                .onChange(of: quoteDraft?.text ?? "") { _ in
-                    if quoteDraft != nil {
-                        followBottom = true
-                        stick(proxy, animated: true)
-                    }
-                }
-                .onChange(of: store.typing[chatID] ?? 0) { _ in
-                    // 输入状态条出现/消失会改高度，重新贴底
-                    if followBottom { stick(proxy, animated: true) }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                    if followBottom { stick(proxy, animated: true) }
-                }
-                .overlay(
-                    Group {
-                        if !followBottom {
-                            backToBottom(proxy)
-                        }
-                    },
-                    alignment: .bottomTrailing
-                )
-                .animation(.spring(response: 0.34, dampingFraction: 0.74), value: followBottom)
+                messageScroll(proxy)
             }
 
             typingBar
@@ -250,6 +164,98 @@ struct ChatView: View {
                 }
             }
         )
+    }
+
+    /// 消息滚动区（列表 + 贴底逻辑 + 回到底部按钮）
+    @ViewBuilder
+    private func messageScroll(_ proxy: ScrollViewProxy) -> some View {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        historyHeader(proxy)
+    
+                        ForEach(Array(list.enumerated()), id: \.element.id) { index, message in
+                            messageBlock(message, index: index, proxy: proxy)
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id("bottom")
+                            .onAppear {
+                                followBottom = true
+                                backFloorSeq = 0
+                            }
+                    }
+                    .background(
+                        ScrollBottomObserver(
+                            onScroll: { distance, userMoved in
+                                // 程序化滚动（进会话/发消息/点按钮）期间不判定，
+                                // 否则“刚开始滚”的那一瞬间就会被当成离开底部。
+                                if jumping || Date() < autoScrollUntil {
+                                    if distance < 24 {
+                                        jumping = false
+                                        backFloorSeq = 0
+                                        if !followBottom {
+                                            withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
+                                        }
+                                    }
+                                    return
+                                }
+                                if followBottom {
+                                    // 只认“用户真的拖动过”，图片撑高不算
+                                    guard userMoved, distance > 30 else { return }
+                                    backFloorSeq = list.last?.seq ?? 0
+                                    stickToken += 1          // 作废还没执行的重试
+                                    autoScrollUntil = .distantPast
+                                    withAnimation(.easeOut(duration: 0.16)) { followBottom = false }
+                                } else {
+                                    guard distance < 24 else { return }
+                                    backFloorSeq = 0
+                                    withAnimation(.easeOut(duration: 0.16)) { followBottom = true }
+                                }
+                            },
+                            onUserPan: {
+                                // 用户一上手，立刻放弃后续的程序化滚动
+                                stickToken += 1
+                                autoScrollUntil = .distantPast
+                            }
+                        )
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .onAppear {
+                    followBottom = true
+                    stick(proxy, animated: false)
+                }
+                // 首次进入时缓存先到、网络后到，条数会跳两次；
+                // LazyVStack 的布局又比数据晚一拍，只在 onAppear 滚一次经常落空，
+                // 所以这里按几个时间点重复校准。
+                // 只有尾部多出新消息才跟随；往前翻历史（头部插入）绝不滚动
+                .onChange(of: list.last?.seq ?? 0) { _ in
+                    markFreshTail()
+                    if followBottom { stick(proxy, animated: true) }
+                }
+                .onChange(of: quoteDraft?.text ?? "") { _ in
+                    if quoteDraft != nil {
+                        followBottom = true
+                        stick(proxy, animated: true)
+                    }
+                }
+                .onChange(of: store.typing[chatID] ?? 0) { _ in
+                    // 输入状态条出现/消失会改高度，重新贴底
+                    if followBottom { stick(proxy, animated: true) }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    if followBottom { stick(proxy, animated: true) }
+                }
+                .overlay(
+                    Group {
+                        if !followBottom {
+                            backToBottom(proxy)
+                        }
+                    },
+                    alignment: .bottomTrailing
+                )
+                .animation(.spring(response: 0.34, dampingFraction: 0.74), value: followBottom)
     }
 
     // MARK: 顶栏
