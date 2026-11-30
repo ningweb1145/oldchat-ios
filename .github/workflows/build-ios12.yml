@@ -70,7 +70,9 @@ jobs:
           [ -f Resources/Logo.png ] && cp Resources/Logo.png "$APP/"
 
           # 启动图（iOS 12 必须有，否则按老机型分辨率铺不满屏）
-          xcrun ibtool --compile "$APP" iOS12/LaunchScreen.storyboard
+          # 注意输出必须是 .storyboardc 目录，直接给 .app 会把整个包清空重建
+          xcrun ibtool --compile "$APP/LaunchScreen.storyboardc" iOS12/LaunchScreen.storyboard
+          test -f "$APP/OldChat" || { echo "主程序不见了"; exit 1; }
 
           # 图标走 Assets.car：主屏、App Switcher、设置里用同一套图
           xcrun actool Assets.xcassets \
@@ -83,7 +85,21 @@ jobs:
           plutil -insert CFBundleIconName -string AppIcon "$APP/Info.plist" || true
 
           # 内嵌 Swift 运行时：iOS 12.2 之前系统不带 Swift ABI 库
-          SWIFT_LIB="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos"
+          SWIFT_LIB=""
+          for cand in \
+            "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos" \
+            "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.5/iphoneos"; do
+            if [ -f "$cand/libswiftCore.dylib" ]; then SWIFT_LIB="$cand"; break; fi
+          done
+          if [ -z "$SWIFT_LIB" ]; then
+            FOUND=$(find "$(xcode-select -p)" -name libswiftCore.dylib -path '*iphoneos*' 2>/dev/null | head -1)
+            [ -n "$FOUND" ] && SWIFT_LIB=$(dirname "$FOUND")
+          fi
+          echo "SWIFT_LIB=${SWIFT_LIB:-（没找到）}"
+          if [ -z "$SWIFT_LIB" ]; then
+            echo "这台 Xcode 不带 iOS 设备版 Swift 运行时，改用 12.2 作为最低版本"
+            plutil -replace MinimumOSVersion -string 12.2 "$APP/Info.plist"
+          fi
           LIBS=$(otool -L build/OldChat | awk '/@rpath\/libswift/{print $1}' | sed 's|@rpath/||' | sort -u)
           echo "== 需要内嵌的 Swift 库 =="
           echo "$LIBS"
@@ -117,6 +133,9 @@ jobs:
           INFO="/tmp/ipa/Payload/OldChat.app/Info.plist"
           echo "== 打包结果 =="
           plutil -p "$INFO" | grep -E '"MinimumOSVersion"|"CFBundleIdentifier"|"CFBundleShortVersionString"|"CFBundleExecutable"|"UILaunchStoryboardName"' || true
+          test -f "/tmp/ipa/Payload/OldChat.app/OldChat" || { echo "!! ipa 里没有主程序"; exit 1; }
+          echo "== 主程序 =="
+          ls -lh "/tmp/ipa/Payload/OldChat.app/OldChat"
           otool -l "/tmp/ipa/Payload/OldChat.app/OldChat" | grep -A4 LC_BUILD_VERSION | head -12 || true
           echo "== 内嵌库 =="
           ls -1 "/tmp/ipa/Payload/OldChat.app/Frameworks" 2>/dev/null | head -20 || echo "（没有内嵌库）"
