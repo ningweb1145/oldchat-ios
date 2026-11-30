@@ -14,7 +14,7 @@ iOS 12 版把 SwiftUI 换成 UIKit、async-await 换成同步回调、Combine �
 CryptoKit 换成纯 Swift 密码学，协议层与 master 完全相同。
 
 - 包名 `oldchat.cn.mcl.ios` · 显示名「旧聊」
-- 纯 Swift，无 CocoaPods / SPM 依赖，`swiftc` 直编，仓库自带 GitHub Actions 出未签名 ipa
+- 纯 Swift，无 CocoaPods / SPM 依赖，`swiftc` 直编，[Releases](https://github.com/ningweb1145/oldchat-ios/releases) 提供未签名 ipa
 - master 约 14,700 行、44 个源文件；ios12 分支约 7,100 行、32 个源文件（界面代码少了 SwiftUI 的声明式封装）
 
 > 本仓库只包含客户端。服务端接口说明见 [`docs/API.md`](docs/API.md)。
@@ -94,17 +94,15 @@ Sources/OldChat/
 
 ## 构建
 
-### GitHub Actions（推荐）
+需要 macOS + Xcode（`xcrun --sdk iphoneos`），整个流程三步：
 
-推送 `Sources/**`、`Info.plist`、`Assets.xcassets/**`、`Resources/**` 或工作流自身的改动会自动触发 `.github/workflows/build-ios.yml`：
-
-1. `macos-15` runner，`xcrun --sdk iphoneos swiftc` 直编 `-target arm64-apple-ios14.0`
+1. `xcrun --sdk iphoneos swiftc` 直编 `-target arm64-apple-ios14.0`
 2. 手工组 app bundle（`actool` 编 `Assets.car`，保证主屏 / 切换器 / 设置里图标一致）
-3. ad-hoc 签名后 `zip` 成未签名 ipa，走 Actions artifact 上传
+3. ad-hoc 签名后 `zip` 成未签名 ipa
 
-产物是**未签名** ipa，装到真机需要自行重签（Sideloadly / AltStore / TrollStore）。
+产物是**未签名** ipa，装到真机需要自行重签（Sideloadly / AltStore / TrollStore）。现成的包见 [Releases](https://github.com/ningweb1145/oldchat-ios/releases)。
 
-### 本地
+### 编译命令
 
 ```bash
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
@@ -115,9 +113,9 @@ xcrun --sdk iphoneos swiftc -sdk "$SDK" \
   $(find Sources/OldChat -name '*.swift' | sort)
 ```
 
-然后把 `OldChat` 二进制 + `Info.plist` + 图标组进 `Payload/OldChat.app` 再打包，细节直接看 workflow。
+然后把 `OldChat` 二进制、`Info.plist`、`Assets.car` 一起放进 `Payload/OldChat.app`，`zip` 成 ipa。
 
-老系统版本见 [`ios12` 分支](https://github.com/ningweb1145/oldchat-ios/tree/ios12)：工作流是
+老系统版本见 [`ios12` 分支](https://github.com/ningweb1145/oldchat-ios/tree/ios12)：构建参数是
 `-target arm64-apple-ios12.0`，并且会把 Swift 运行时 dylib 内嵌进 `Frameworks/`
 （iOS 12.0 / 12.1 系统不自带 Swift ABI 库），启动图用 `LaunchScreen.storyboard`
 （`UILaunchScreen` 是 iOS 14 才认的键）。
