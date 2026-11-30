@@ -81,6 +81,11 @@ final class Store: ObservableObject {
     func start() {
         // 先把本地缓存的资料顶上去，界面立刻有昵称/头像/信誉分，不用等网络
         if Prefs.loggedIn {
+            // 老版本升级上来时账号簿还没有「当前」标记，这里补一下
+            if Prefs.uid > 0, AccountBook.currentUID != Prefs.uid {
+                AccountBook.currentUID = Prefs.uid
+                AccountBook.captureCurrent()
+            }
             me = UserProfile(uid: Prefs.uid,
                              username: Prefs.username,
                              nickname: Prefs.nickname,
@@ -147,9 +152,90 @@ final class Store: ObservableObject {
 
     func logout() {
         stopPolling()
+        // 退出登录不删账号：密码还在 Keychain 里，下次可以从列表一键切回来
+        AccountBook.captureCurrent()
         Task {
             await Api.logout()
-            await MainActor.run { self.reset() }
+            await MainActor.run {
+                AccountBook.setCurrent(0)
+                self.reset()
+            }
+        }
+    }
+
+    // MARK: - 多账号
+
+    /// 切到另一个已保存的账号：换 Prefs → 清内存状态 → 重新登录 → 重拉数据。
+    /// 消息缓存按 uid 分目录，切回来还是各自的记录。
+    func switchAccount(_ account: Account) {
+        guard account.uid > 0 else { return }
+        if account.uid == Prefs.uid, Prefs.loggedIn { return }
+
+        // 先把当前账号的昵称、头像、接口地址写回账号簿
+        AccountBook.captureCurrent()
+        stopPolling()
+        Live.shared.stop()
+
+        Prefs.clearAccount()
+        Prefs.entryHost = account.entry.isEmpty ? Prefs.entryDefault : account.entry
+        Prefs.apiHost = account.api
+        Prefs.username = account.username
+        Prefs.nickname = account.nickname
+        Prefs.avatar = account.avatar
+        Prefs.uid = account.uid
+        Prefs.lastUsername = account.username
+        Vault.save(username: account.username, password: account.password)
+        AccountBook.setCurrent(account.uid)
+
+        reset()
+        loading = true
+
+        Task {
+            await AuthKeeper.shared.reset()
+            await Rpc.shared.resetForSwitch()
+            do {
+                let profile = try await Api.login(username: account.username, password: account.password)
+                await MainActor.run {
+                    self.me = profile
+                    self.loggedIn = true
+                    self.loading = false
+                    self.show("已切换到 \(profile.display)")
+                }
+                await self.refreshAll()
+                Live.shared.start()
+                self.startPolling()
+            } catch {
+                await MainActor.run {
+                    self.loading = false
+                    self.lastError = error.localizedDescription
+                    self.show("切换失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    /// 「添加账号」：账号簿留着，退回登录页去登另一个号
+    func prepareAddAccount() {
+        AccountBook.captureCurrent()
+        stopPolling()
+        Live.shared.stop()
+        Prefs.clearAccount()
+        reset()
+    }
+
+    /// 删除一个已保存的账号。删的是当前账号时顺便退出，
+    /// 注意不能走 `logout()`——那里会先把 Prefs 写回账号簿，等于白删。
+    func removeAccount(_ account: Account) {
+        AccountBook.remove(uid: account.uid)
+        guard account.uid == Prefs.uid else { return }
+        stopPolling()
+        Live.shared.stop()
+        Task {
+            await Api.logout()
+            await MainActor.run {
+                Prefs.clearAccount()
+                self.reset()
+            }
         }
     }
 

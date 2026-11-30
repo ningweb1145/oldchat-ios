@@ -86,6 +86,14 @@ final class Rpc12 {
         session = nil
     }
 
+    /// 切账号：旧会话、base、重登深度全部作废，下一次调用按新 Prefs 重新握手
+    func resetForSwitch() {
+        lock.lock(); defer { lock.unlock() }
+        base = Prefs.baseURL
+        session = nil
+        reloginDepth = 0
+    }
+
     var currentBase: URL {
         lock.lock(); defer { lock.unlock() }
         return base
@@ -297,6 +305,11 @@ final class AuthKeeper12 {
 
     func noteLoginSuccess() {
         // 服务端没有 refresh 接口，凭证在登录时已经写进 Keychain，这里不用额外动作
+    }
+
+    /// 切账号：清掉上一个账号留下的在途标记
+    func reset() {
+        lock.lock(); busy = false; lock.unlock()
     }
 
     func invalidate() {

@@ -15,9 +15,13 @@ enum Cache12 {
         let bytes: Int64
     }
 
+    /// 只统计当前账号的目录（消息缓存按 uid 分开）
     private static var messageDir: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("oc_messages", isDirectory: true)
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory,
+                                                  in: .userDomainMask).first else { return nil }
+        let scope = Prefs.uid > 0 ? "u\(Prefs.uid)" : "guest"
+        return base.appendingPathComponent("oc_messages", isDirectory: true)
+            .appendingPathComponent(scope, isDirectory: true)
     }
 
     private static func folderSize(_ url: URL) -> Int64 {
@@ -204,17 +208,19 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
         }
     }
 
-    func numberOfSections(in tableView: UITableView) -> Int { 3 }
+    func numberOfSections(in tableView: UITableView) -> Int { 4 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section == 0 { return 2 }
-        if section == 1 { return 2 + slices.count }
+        if section == 0 { return 3 }
+        if section == 1 { return 2 }
+        if section == 2 { return 2 + slices.count }
         return 1
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if section == 0 { return "服务器" }
-        if section == 1 { return "存储与缓存" }
+        if section == 0 { return "账号" }
+        if section == 1 { return "服务器" }
+        if section == 2 { return "存储与缓存" }
         return nil
     }
 
@@ -228,6 +234,18 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
 
         if indexPath.section == 0 {
             if indexPath.row == 0 {
+                let name = Store12.shared.me.display
+                cell.textLabel?.text = name.isEmpty ? Prefs.username : name
+                cell.detailTextLabel?.text = AccountBook.count > 1 ? "\(AccountBook.count) 个已保存" : ""
+            } else if indexPath.row == 1 {
+                cell.textLabel?.text = "切换账号"
+                cell.accessoryType = .disclosureIndicator
+            } else {
+                cell.textLabel?.text = "添加账号"
+                cell.textLabel?.textColor = Theme12.primary
+            }
+        } else if indexPath.section == 1 {
+            if indexPath.row == 0 {
                 cell.textLabel?.text = "服务器地址"
                 cell.detailTextLabel?.text = Prefs.addressSummary
                 cell.accessoryType = .disclosureIndicator
@@ -235,7 +253,7 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
                 cell.textLabel?.text = "重新解析接口"
                 cell.detailTextLabel?.text = ""
             }
-        } else if indexPath.section == 1 {
+        } else if indexPath.section == 2 {
             if indexPath.row < slices.count {
                 let slice = slices[indexPath.row]
                 cell.textLabel?.text = slice.title
@@ -259,6 +277,17 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == 0 {
+            if indexPath.row == 1 {
+                let list = Accounts12ViewController()
+                let nav = UINavigationController(rootViewController: list)
+                present(nav, animated: true)
+            } else if indexPath.row == 2 {
+                UI12.confirm("添加账号", "当前账号会退到登录页，保存的账号仍可随时切回",
+                             destructive: "继续", on: self) {
+                    Store12.shared.prepareAddAccount()
+                }
+            }
+        } else if indexPath.section == 1 {
             if indexPath.row == 0 {
                 UI12.prompt("服务器地址", placeholder: Prefs.entryHost, on: self) { text in
                     let value = text.trimmingCharacters(in: .whitespaces)
@@ -278,7 +307,7 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
                     }
                 }
             }
-        } else if indexPath.section == 1 {
+        } else if indexPath.section == 2 {
             guard indexPath.row == slices.count + 1, !clearing else { return }
             let total = Fmt12.bytes(slices.reduce(0) { $0 + $1.bytes })
             UI12.confirm("清理缓存", "当前占用 \(total)，聊天记录清掉后会重新联网拉取", destructive: "清理", on: self) {
@@ -295,13 +324,15 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
                 }
             }
         } else {
-            UI12.confirm("退出登录", "本地缓存会保留，下次登录还要重新输密码", destructive: "退出", on: self) {
+            UI12.confirm("退出登录", "账号会留在列表里，随时能切回来", destructive: "退出", on: self) {
+                AccountBook.captureCurrent()
                 DispatchQueue.global(qos: .userInitiated).async {
                     Api.logout()
                     Store12.shared.stop()
+                    Prefs.clearAccount()
+                    AccountBook.setCurrent(0)
                     DispatchQueue.main.async {
-                        guard let window = UIApplication.shared.keyWindow ?? UIApplication.shared.delegate?.window ?? nil else { return }
-                        window.rootViewController = UINavigationController(rootViewController: Login12ViewController())
+                        NotificationCenter.default.post(name: .oc12LoginStateChanged, object: nil)
                     }
                 }
             }

@@ -36,6 +36,8 @@ final class Store12 {
     private let queue = DispatchQueue(label: "oc12.store", qos: .utility)
     private var polling = false
     var activeChat: Int?
+    /// 正在切号：这段时间不换根控制器，避免闪一下登录页
+    private(set) var switching = false
 
     private init() {}
 
@@ -67,6 +69,7 @@ final class Store12 {
         timer?.invalidate()
         timer = nil
         pts = 0
+        me = UserProfile()
         messages.removeAll()
         dialogs = []
         friends = []
@@ -74,6 +77,70 @@ final class Store12 {
         members.removeAll()
         names.removeAll()
         main { NotificationCenter.default.post(name: .oc12StoreChanged, object: nil) }
+    }
+
+    // MARK: - 多账号
+
+    /// 切到另一个已保存的账号：换 Prefs → 清状态 → 用保存的密码重新登录 → 重拉数据
+    func switchAccount(_ account: Account) {
+        guard account.uid > 0 else { return }
+        if account.uid == Prefs.uid, loggedIn { return }
+
+        AccountBook.captureCurrent()
+        stop()
+
+        Prefs.clearAccount()
+        Prefs.entryHost = account.entry.isEmpty ? Prefs.entryDefault : account.entry
+        Prefs.apiHost = account.api
+        Prefs.username = account.username
+        Prefs.nickname = account.nickname
+        Prefs.avatar = account.avatar
+        Prefs.uid = account.uid
+        Prefs.lastUsername = account.username
+        Vault.save(username: account.username, password: account.password)
+        AccountBook.setCurrent(account.uid)
+
+        AuthKeeper12.shared.reset()
+        Rpc12.shared.resetForSwitch()
+        switching = true
+        main { NotificationCenter.default.post(name: .oc12LoginStateChanged, object: nil) }
+
+        work { [weak self] in
+            guard let self = self else { return }
+            var ok = false
+            do {
+                _ = try Api.login(username: account.username, password: account.password)
+                ok = true
+            } catch {
+                ok = false
+            }
+            if ok {
+                self.reloadAll()
+                self.startPolling()
+            }
+            self.main {
+                self.switching = false
+                NotificationCenter.default.post(name: .oc12LoginStateChanged, object: nil)
+            }
+        }
+    }
+
+    /// 「添加账号」：账号簿留着，退回登录页去登另一个号
+    func prepareAddAccount() {
+        AccountBook.captureCurrent()
+        stop()
+        Prefs.clearAccount()
+        main { NotificationCenter.default.post(name: .oc12LoginStateChanged, object: nil) }
+    }
+
+    /// 删除账号。删的是当前账号时顺带退出（不能先 capture，否则又被写回去）
+    func removeAccount(_ account: Account) {
+        AccountBook.remove(uid: account.uid)
+        guard account.uid == Prefs.uid else { return }
+        stop()
+        Api.logout()
+        Prefs.clearAccount()
+        main { NotificationCenter.default.post(name: .oc12LoginStateChanged, object: nil) }
     }
 
     // MARK: - 拉数据

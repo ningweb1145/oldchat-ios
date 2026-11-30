@@ -10,12 +10,31 @@ enum MessageCache {
     /// 每个会话最多留这么多条，避免无限长
     private static let keep = 400
 
+    /// 每个账号一个子目录，切账号不会串记录
+    private static func scope(_ uid: Int) -> String { uid > 0 ? "u\(uid)" : "guest" }
+
     private static var dir: URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                                   in: .userDomainMask).first else { return nil }
-        let url = base.appendingPathComponent(folder, isDirectory: true)
+        let root = base.appendingPathComponent(folder, isDirectory: true)
+        let url = root.appendingPathComponent(scope(Prefs.uid), isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        migrateLegacy(root: root, to: url)
         return url
+    }
+
+    /// 老版本的 <chatID>.json 直接摊在 oc_messages 下，第一次分目录时挪进来
+    private static func migrateLegacy(root: URL, to url: URL) {
+        guard Prefs.uid > 0 else { return }
+        let key = "oc.messages.scoped"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        defer { UserDefaults.standard.set(true, forKey: key) }
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for item in items where item.pathExtension == "json" {
+            let target = url.appendingPathComponent(item.lastPathComponent)
+            if !fm.fileExists(atPath: target.path) { try? fm.moveItem(at: item, to: target) }
+        }
     }
 
     private static func file(_ chatID: Int) -> URL? {

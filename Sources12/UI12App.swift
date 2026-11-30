@@ -28,7 +28,28 @@ final class App12Delegate: UIResponder, UIApplicationDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(authExpired),
                                                name: .oc12AuthExpired, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(loginStateChanged),
+                                               name: .oc12LoginStateChanged, object: nil)
         return true
+    }
+
+    @objc private func loginStateChanged() {
+        DispatchQueue.main.async { [weak self] in self?.syncRoot() }
+    }
+
+    /// 登录态变了（登录 / 切换账号 / 添加账号 / 退出）就换根控制器。
+    /// 正在切号时不换，避免中间那一瞬间闪一下登录页。
+    func syncRoot() {
+        guard let window = window, !Store12.shared.switching else { return }
+        let logged = Store12.shared.loggedIn
+        let showingTabs = window.rootViewController is UITabBarController
+        if logged, !showingTabs {
+            window.rootViewController = App12Delegate.makeTabs()
+            Store12.shared.start()
+        } else if !logged, showingTabs {
+            Store12.shared.stop()
+            window.rootViewController = UINavigationController(rootViewController: Login12ViewController())
+        }
     }
 
     @objc private func authExpired() {
@@ -41,6 +62,7 @@ final class App12Delegate: UIResponder, UIApplicationDelegate {
             UI12.alert("登录已失效", "凭证已过期，请重新登录", on: login.topViewController ?? login)
         }
     }
+
 
     static func makeTabs() -> UITabBarController {
         let tabs = UITabBarController()
@@ -75,6 +97,8 @@ final class Login12ViewController: UIViewController {
     private let mainButton = UIButton(type: .system)
     private let switchButton = UIButton(type: .system)
     private let scroll = UIScrollView()
+    private let accountsBar = UIScrollView()
+    private let accountsStack = UIStackView()
 
     private var registering = false
     private var busy = false
@@ -87,6 +111,16 @@ final class Login12ViewController: UIViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.alwaysBounceVertical = true
         view.addSubview(scroll)
+
+        accountsBar.showsHorizontalScrollIndicator = false
+        accountsBar.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(accountsBar)
+
+        accountsStack.axis = .horizontal
+        accountsStack.spacing = 10
+        accountsStack.alignment = .top
+        accountsStack.translatesAutoresizingMaskIntoConstraints = false
+        accountsBar.addSubview(accountsStack)
 
         card.backgroundColor = Theme12.surface
         card.layer.cornerRadius = 18
@@ -161,7 +195,17 @@ final class Login12ViewController: UIViewController {
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            card.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 90),
+            accountsBar.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 26),
+            accountsBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
+            accountsBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
+            accountsBar.heightAnchor.constraint(equalToConstant: 68),
+
+            accountsStack.topAnchor.constraint(equalTo: accountsBar.contentLayoutGuide.topAnchor),
+            accountsStack.leadingAnchor.constraint(equalTo: accountsBar.contentLayoutGuide.leadingAnchor),
+            accountsStack.trailingAnchor.constraint(equalTo: accountsBar.contentLayoutGuide.trailingAnchor),
+            accountsStack.heightAnchor.constraint(equalTo: accountsBar.frameLayoutGuide.heightAnchor),
+
+            card.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 104),
             card.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
             card.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
             card.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: -40),
@@ -220,6 +264,7 @@ final class Login12ViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
+        reloadAccounts()
     }
 
     private func applyMode() {
@@ -229,6 +274,25 @@ final class Login12ViewController: UIViewController {
         codeButton.isHidden = !registering
         mainButton.setTitle(registering ? "注册" : "登录", for: .normal)
         switchButton.setTitle(registering ? "已有账号？去登录" : "没有账号？注册一个", for: .normal)
+        reloadAccounts()
+    }
+
+    /// 登录页顶部的已保存账号：点一下直接切
+    private func reloadAccounts() {
+        accountsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let others = AccountBook.all.filter { $0.uid != Prefs.uid }
+        accountsBar.isHidden = others.isEmpty || registering
+        for account in others {
+            let chip = AccountChip12(account: account)
+            chip.tag = account.uid
+            chip.addTarget(self, action: #selector(tapAccount(_:)), for: .touchUpInside)
+            accountsStack.addArrangedSubview(chip)
+        }
+    }
+
+    @objc private func tapAccount(_ sender: AccountChip12) {
+        guard let account = AccountBook.all.first(where: { $0.uid == sender.tag }) else { return }
+        Store12.shared.switchAccount(account)
     }
 
     @objc private func toggleMode() {
@@ -301,9 +365,8 @@ final class Login12ViewController: UIViewController {
 
     private func enterApp() {
         guard let window = UIApplication.shared.keyWindow ?? UIApplication.shared.delegate?.window ?? nil else { return }
-        let tabs = App12Delegate.makeTabs()
-        window.rootViewController = tabs
-        UIView.transition(with: window, duration: 0.3, options: .transitionCrossDissolve, animations: nil, completion: nil)
+        // 不做淡入过渡，登录成功直接进主界面
+        window.rootViewController = App12Delegate.makeTabs()
         Store12.shared.start()
     }
 }

@@ -43,6 +43,15 @@ actor AuthKeeper {
         lastAttempt = Date()
     }
 
+    /// 切账号：上一个账号留下的「凭证被拒」标记和在途重登都要清掉，
+    /// 否则新账号的第一次请求会被直接判成 rejected。
+    func reset() {
+        inflight?.cancel()
+        inflight = nil
+        rejected = false
+        lastAttempt = .distantPast
+    }
+
     /// 账号密码被拒 / 用户主动退出：作废凭证，别再拿它去撞服务器
     func invalidate(reason: Rejection) {
         switch reason {
