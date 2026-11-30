@@ -98,6 +98,15 @@ actor Rpc {
         inflight = nil
     }
 
+    /// 切账号：旧账号的会话、base、在途握手全部作废，
+    /// 下一次调用会按新的 Prefs 重新握手。
+    func resetForSwitch() {
+        base = Prefs.baseURL
+        session = nil
+        inflight?.cancel()
+        inflight = nil
+    }
+
     var currentBase: URL { base }
 
     private func ensure() async throws -> Noise.Session {

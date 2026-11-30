@@ -24,6 +24,7 @@ struct AuthView: View {
                 Spacer().frame(height: 34)
 
                 brand
+                savedAccountsBar
                 modeSwitch
 
                 VStack(spacing: 14) {
@@ -82,6 +83,43 @@ struct AuthView: View {
         .sheet(isPresented: $showRecover) { RecoverView().environmentObject(store) }
         .sheet(isPresented: $showDiagnose) { DiagnoseView() }
         .onReceive(ticker) { _ in if cooldown > 0 { cooldown -= 1 } }
+    }
+
+    /// 账号簿里其它账号：点一下直接用保存的密码切过去
+    @ViewBuilder
+    private var savedAccountsBar: some View {
+        let others = AccountBook.all.filter { $0.uid != Prefs.uid }
+        if !others.isEmpty && !register {
+            VStack(spacing: 9) {
+                Text("已保存的账号")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(m.onSurfaceVariant)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        ForEach(others) { account in
+                            Button {
+                                store.switchAccount(account)
+                            } label: {
+                                VStack(spacing: 5) {
+                                    Avatar(title: account.display,
+                                           tint: Palette.forID(account.uid),
+                                           size: 48, url: account.avatar)
+                                    Text(account.display)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(m.onSurface)
+                                        .lineLimit(1)
+                                        .frame(width: 62)
+                                }
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 2)
+                }
+            }
+        }
     }
 
     private var brand: some View {

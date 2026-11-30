@@ -62,10 +62,13 @@ enum CacheCleaner {
 
     // MARK: - 目录
 
+    /// 只统计当前账号的子目录（消息缓存按 uid 分开放）
     static var messageDir: URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                                   in: .userDomainMask).first else { return nil }
+        let scope = Prefs.uid > 0 ? "u\(Prefs.uid)" : "guest"
         return base.appendingPathComponent("oc_messages", isDirectory: true)
+            .appendingPathComponent(scope, isDirectory: true)
     }
 
     static var themeDir: URL? {

@@ -38,6 +38,9 @@ enum Vault {
             // 至少比每次都要重输密码强；同时保证功能不因此断掉
             UserDefaults.standard.set(data, forKey: "oc.vault.fallback")
         }
+
+        // 顺手把当前登录态写进账号簿，多账号切换时直接用
+        AccountBook.captureCurrent(username: username, password: password)
     }
 
     static func load() -> Credential? {

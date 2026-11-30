@@ -6,8 +6,8 @@
 
 | 分支 | 界面 | 最低系统 | 版本 | 适合谁 |
 | --- | --- | --- | --- | --- |
-| `master`（当前） | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.1 (23) | 新系统，默认用这个 |
-| [`ios12`](https://github.com/ningweb1145/oldchat-ios/tree/ios12) | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.2 (24) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
+| `master`（当前） | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.3 (25) | 新系统，默认用这个 |
+| [`ios12`](https://github.com/ningweb1145/oldchat-ios/tree/ios12) | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.3 (25) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
 
 两个分支的 Bundle ID 都是 `oldchat.cn.mcl.ios`，装哪个都能覆盖安装，聊天记录和登录态保留。
 iOS 12 版把 SwiftUI 换成 UIKit、async-await 换成同步回调、Combine 换成 NotificationCenter、
@@ -46,6 +46,13 @@ CryptoKit 换成纯 Swift 密码学，协议层与 master 完全相同。
 
 - 好友申请列表与同意/拒绝、按用户名/旧号/UID 搜人、加好友附言、备注、删好友
 - 朋友圈：发布多图、点赞、评论、删除、查看某人的朋友圈
+
+**账号**
+
+- **多账号**：最多保存 8 个账号，登录页点头像直接切，设置页可切换 / 添加 / 删除
+- 账号密码存 Keychain，切换时用保存的密码重新登录，不用重输
+- 每个账号一套独立的消息缓存目录，切回来还是各自的聊天记录
+- 退出登录不删账号，随时能从列表切回
 
 **其它**
 
@@ -132,6 +139,7 @@ iOS 12 的老设备请到 [`v2.3.2-ios12`](https://github.com/ningweb1145/oldcha
 
 | 版本 | 主要变化 |
 |---|---|
+| 2.3.3 | 多账号：账号簿存 Keychain、登录页一键切换、消息缓存按账号隔离；启动屏去掉文字与动画 |
 | 2.3.2 | `ios12` 分支：UIKit 全功能重写，最低 iOS 12.0，内嵌 Swift 运行时 + LaunchScreen.storyboard |
 | 2.3.1 | 群聊 @ 提醒（输入 @ 选人 / 长按头像），发送名片 |
 | 2.2.9 | 设置页缓存统计与分项清理 |

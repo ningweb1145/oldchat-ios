@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var showServer = false
     @State private var showDiagnose = false
     @State private var confirmLogout = false
+    @State private var showAccounts = false
 
     /// 缓存分区与体量，进页面异步统计一次
     @State private var slices: [CacheSlice] = []
@@ -55,6 +56,8 @@ struct SettingsView: View {
                     }
 
                     group("账号") {
+                        accountRow
+                        divider
                         row("用户名", Prefs.username.isEmpty ? "—" : Prefs.username)
                         divider
                         row("UID", "\(Prefs.uid)")
@@ -64,6 +67,19 @@ struct SettingsView: View {
                         row("信誉分", "\(Prefs.reputation)")
                         divider
                         row("事件游标", "\(Prefs.pts)")
+                        divider
+                        M3Row(icon: "arrow.left.arrow.right",
+                              title: "切换账号",
+                              detail: AccountBook.count > 1 ? "\(AccountBook.count) 个已保存" : "只有一个",
+                              iconTint: m.secondary) { showAccounts = true }
+                        divider
+                        M3Row(icon: "person.badge.plus",
+                              title: "添加账号",
+                              detail: "登录另一个账号",
+                              iconTint: m.secondary) {
+                            store.prepareAddAccount()
+                            presentation.wrappedValue.dismiss()
+                        }
                     }
 
                     group("存储与缓存") {
@@ -145,6 +161,7 @@ struct SettingsView: View {
             .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
             .sheet(isPresented: $showServer) { ServerView().environmentObject(store) }
             .sheet(isPresented: $showDiagnose) { DiagnoseView() }
+            .sheet(isPresented: $showAccounts) { AccountsView().environmentObject(store) }
             .overlay(clearPanel)
             .alert(isPresented: $confirmLogout) {
                 Alert(title: Text("退出登录？"),
@@ -155,6 +172,25 @@ struct SettingsView: View {
                       secondaryButton: .cancel(Text("取消")))
             }
         }
+    }
+
+    /// 账号组第一行：头像 + 昵称 + 用户名
+    private var accountRow: some View {
+        HStack(spacing: 12) {
+            Avatar(title: store.me.display.isEmpty ? Prefs.username : store.me.display,
+                   tint: Palette.forID(Prefs.uid), size: 44, url: store.me.avatar)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(store.me.display.isEmpty ? Prefs.username : store.me.display)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(m.onSurface)
+                Text("@\(Prefs.username) · \(AccountBook.count) 个账号")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(m.onSurfaceVariant)
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     // MARK: 清理面板
