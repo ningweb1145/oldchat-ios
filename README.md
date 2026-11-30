@@ -1,12 +1,24 @@
 # 旧聊 iOS
 
-旧聊的 iOS 原生客户端，用 SwiftUI 从零重写，界面是独立的 Material 3 Expressive 实现，不依赖任何三方 UI 库。协议与服务端（Android 1.0.40-dev）完全一致。
+旧聊的 iOS 原生客户端，协议与服务端（Android 1.0.40-dev）完全一致。同一个账号、同一套服务，两个分支之间可以互相收发消息。
 
-- 包名 `oldchat.cn.mcl.ios` · 显示名「旧聊」 · 最低 iOS 14.0 · 当前版本 2.3.1 (23)
+## 两个分支
+
+| 分支 | 界面 | 最低系统 | 版本 | 适合谁 |
+| --- | --- | --- | --- | --- |
+| `master`（当前） | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.1 (23) | 新系统，默认用这个 |
+| [`ios12`](https://github.com/ningweb1145/oldchat-ios/tree/ios12) | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.2 (24) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
+
+两个分支的 Bundle ID 都是 `oldchat.cn.mcl.ios`，装哪个都能覆盖安装，聊天记录和登录态保留。
+iOS 12 版把 SwiftUI 换成 UIKit、async-await 换成同步回调、Combine 换成 NotificationCenter、
+CryptoKit 换成纯 Swift 密码学，协议层与 master 完全相同。
+
+- 包名 `oldchat.cn.mcl.ios` · 显示名「旧聊」
 - 纯 Swift，无 CocoaPods / SPM 依赖，`swiftc` 直编，仓库自带 GitHub Actions 出未签名 ipa
-- 约 14,700 行，44 个源文件
+- master 约 14,700 行、44 个源文件；ios12 分支约 7,100 行、32 个源文件（界面代码少了 SwiftUI 的声明式封装）
 
 > 本仓库只包含客户端。服务端接口说明见 [`docs/API.md`](docs/API.md)。
+> 下面列的是 master（iOS 14 / SwiftUI）的功能，`ios12` 分支实现同一套功能，只是界面换成了 UIKit。
 
 ## 功能
 
@@ -105,16 +117,24 @@ xcrun --sdk iphoneos swiftc -sdk "$SDK" \
 
 然后把 `OldChat` 二进制 + `Info.plist` + 图标组进 `Payload/OldChat.app` 再打包，细节直接看 workflow。
 
+老系统版本见 [`ios12` 分支](https://github.com/ningweb1145/oldchat-ios/tree/ios12)：工作流是
+`-target arm64-apple-ios12.0`，并且会把 Swift 运行时 dylib 内嵌进 `Frameworks/`
+（iOS 12.0 / 12.1 系统不自带 Swift ABI 库），启动图用 `LaunchScreen.storyboard`
+（`UILaunchScreen` 是 iOS 14 才认的键）。
+
 ## 安装
 
 1. 下载 [Releases](https://github.com/ningweb1145/oldchat-ios/releases) 里的 ipa
 2. 用 Sideloadly / AltStore 重签安装（需要自己的 Apple ID，免费证书 7 天有效）
 3. 首次启动填服务器地址、账号密码
 
+iOS 12 的老设备请到 [`v2.3.2-ios12`](https://github.com/ningweb1145/oldchat-ios/releases/tag/v2.3.2-ios12) 下载 UIKit 版。
+
 ## 版本
 
 | 版本 | 主要变化 |
 |---|---|
+| 2.3.2 | `ios12` 分支：UIKit 全功能重写，最低 iOS 12.0，内嵌 Swift 运行时 + LaunchScreen.storyboard |
 | 2.3.1 | 群聊 @ 提醒（输入 @ 选人 / 长按头像），发送名片 |
 | 2.2.9 | 设置页缓存统计与分项清理 |
 | 2.2.8 | 引用可追溯原消息、输入状态显示昵称、一批交互动画、清理 U+FFFC 空框 |
@@ -124,7 +144,7 @@ xcrun --sdk iphoneos swiftc -sdk "$SDK" \
 
 ## 说明
 
-- 本项目是第三方客户端，与服务端运营方无隶属关系，仅供学习 SwiftUI 与自定义加密协议实现。
+- 本项目是第三方客户端，与服务端运营方无隶属关系，仅供学习 iOS 客户端开发与自定义加密协议实现。
 - 请自行确认所在地区法律法规与目标服务的使用条款，使用风险自负。
 - 仓库内不含任何证书、描述文件或账号凭证。
 
