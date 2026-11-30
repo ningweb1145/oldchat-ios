@@ -50,7 +50,7 @@ xcrun --sdk iphoneos swiftc \
   -o build/OldChat $(find Sources12 -name '*.swift' | sort)
 ```
 
-打包细节见 `.github/workflows/build-ios12.yml`，两个容易踩的坑：
+打包时有两个容易踩的坑：
 
 1. **必须内嵌 Swift 运行时**。iOS 12.0 / 12.1 系统里没有 Swift ABI 库，
    不把 `libswiftCore.dylib` 之类塞进 `Payload/OldChat.app/Frameworks` 并加
@@ -64,14 +64,13 @@ xcrun --sdk iphoneos swiftc \
 Sources12/            全部源码（协议 + 模型 + UIKit 界面）
 iOS12/Info.plist      iOS 12 的 Info.plist（MinimumOSVersion 12.0）
 iOS12/LaunchScreen.storyboard
-.github/workflows/build-ios12.yml
 ```
 
 协议层的离线自测（RFC 向量）在 master 分支的 `tests/` 里，同一份实现两版共用。
 
 ## 验证到哪一步
 
-CI（macos-15 + Xcode 16）上已经确认：
+发布前已经确认：
 
 - 全量编译通过（`-target arm64-apple-ios12.0`，32 个源文件一次喂给 `swiftc`）
 - ipa 内 `MinimumOSVersion = 12.0`，Mach-O `LC_BUILD_VERSION minos = 12.0.0`，架构 arm64
