@@ -1,5 +1,9 @@
 # iOS 12 分支（UIKit 全功能版）
 
+> 主分支 [`master`](https://github.com/ningweb1145/oldchat-ios) 是 iOS 14 / SwiftUI 版；本分支是 iOS 12 / UIKit 版，功能对齐，两边可以互相收发消息。
+
+**下载**：[`v2.3.2-ios12`](https://github.com/ningweb1145/oldchat-ios/releases/tag/v2.3.2-ios12) 里的 `OldChat-iOS-12-2.3.2.ipa`（未签名，需用 Sideloadly / AltStore 重签后安装）。
+
 这条分支是给 **iOS 12.0 – 12.5 的老机型**准备的完整客户端。master 上的 SwiftUI 版最低要 iOS 14，
 两台机器没办法共用一套界面代码，所以这里把整套 UI 用 UIKit 重写了一遍，功能不减。
 
@@ -64,3 +68,15 @@ iOS12/LaunchScreen.storyboard
 ```
 
 协议层的离线自测（RFC 向量）在 master 分支的 `tests/` 里，同一份实现两版共用。
+
+## 验证到哪一步
+
+CI（macos-15 + Xcode 16）上已经确认：
+
+- 全量编译通过（`-target arm64-apple-ios12.0`，32 个源文件一次喂给 `swiftc`）
+- ipa 内 `MinimumOSVersion = 12.0`，Mach-O `LC_BUILD_VERSION minos = 12.0.0`，架构 arm64
+- 12 个 Swift 运行时 dylib 已内嵌到 `Frameworks/`，rpath 含 `@executable_path/Frameworks`
+- `LaunchScreen.storyboardc`、`Assets.car`、图标都在包里，主程序 1.2 MB
+
+还没验证的：真机长时间运行、老机型上的握手耗时。手上没有 iOS 12 设备，
+如果装上去有问题，把 Xcode 控制台日志或 `idevicesyslog` 输出贴到 issue 里。
