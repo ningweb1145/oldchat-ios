@@ -1,5 +1,9 @@
-# 旧聊 Next (OldChat Next) v1.0.28 协议与 API 文档
+# 旧聊 Next (OldChat Next) v1.1.8 协议与 API 文档
 
+> **协议层从 1.0.28 到 1.1.8 没有变**：帧头、Noise NK 握手、`/v3/rpc` 批量调用、
+> token 字段全部一致，线上实测握手 + `sys.getServerKeys` 正常。变的只有方法集合，
+> 新增的小程序 / 开放平台 / 收银台 / 举报审核见文末 **§11**。
+>
 > 逆向对象：`旧聊_1.0.28-dev.apk`（665,794 B，sha256 `e459f15b…a29979a`）
 > 包名 `oldchat.cn.mcl.debug`　显示名「旧聊」　versionName `1.0.28-dev` / code `10028`
 > minSdk 9 / targetSdk 26　dex 754 KB、无 native 库、无第三方网络库
@@ -671,3 +675,103 @@ print(ChaCha20Poly1305(s2c).decrypt(nonce(rc), out[26:], out[:26]))
 ---
 
 *文档由 APK 反编译（androguard/DAD）+ 线上接口实测整理；协议帧与握手已用 Python 复现验证。*
+
+
+---
+
+## 11. 1.1.x 新增接口（相对 1.0.28）
+
+> 依据：`ocnext-1.1.8-dev.apk`（1,391,684 B，version_code 10108）反编译的调用点与参数键，
+> 线上 `bootstrap.json` 当前 `update=1.1.1 (10101)`、`dev_update=1.1.8-dev (10108)`。
+> 参数键取自 `const-string` 顺序，和 1.0.28 已知方法的实测参数一一对得上，可信度高；
+> 返回字段按客户端解析代码归纳，没把握的标了「未定」。
+
+### 11.1 群：禁言与入群邀请
+
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `chats.banMember` | `chat_id`, `user_id`, `minutes`（0 = 解除禁言） | 空 |
+| `chats.invites.list` | `{}` | `{invites:[{id, group_name, group_avatar, member_count, inviter_name, inviter_avatar, status, created_at}]}` |
+| `chats.invites.respond` | `invite_id`, `accept`(bool) | `{chat_id}`（接受时给出要进入的会话） |
+
+`chats.updateGroup` 新增 `join_approval`（入群需审批）。
+
+### 11.2 举报与审核
+
+| 方法 | 参数 | 说明 |
+|---|---|---|
+| `report.submit` | `target_type`, `target_id`, `chat_id`?, `category`, `reason`, `screenshots`? | 提交举报 |
+| `report.mine` | `limit` | 我提交的举报，列表在 `items` 或 `reports` |
+| `report.detail` | `report_id`? | 单条详情 |
+| `report.penalties` | `limit` | 我受到的处罚 |
+| `report.queue` | `scope`, `limit`, `offset`, `target_type`? | 审核队列 |
+| `report.decide` | `report_id`, `result`, `note`?, `mute`?, `mute_hours`?, `ban`?, `ban_hours`? | 处理举报 |
+| `report.claim` / `report.release` | `report_id` | 认领 / 释放审核单 |
+| `report.stats` / `report.logs` | `{}` / `limit`? | 审核统计 / 日志 |
+| `report.audit.queue` | `scope`, `limit`, `offset` | 审核员队列 |
+| `report.audit.detail` | `report_id` | 审核详情 |
+| `report.audit.decide` | `report_id`, `action`, `note`?, `mute`?, `mute_hours`?, `ban`?, `ban_hours`? | 审核结论 |
+
+`category` 的取值来自客户端：骚扰 / 广告 / 诈骗 / 色情 / 违法违规 / 其他。
+`target_type` 至少支持 `user`，消息与群的具体取值未定。
+
+### 11.3 账号
+
+| 方法 | 参数 | 说明 |
+|---|---|---|
+| `users.deleteAccount` | `password` | 注销账号，需密码二次确认，不可恢复 |
+| `users.pioneers` | `limit` | 先锋榜，返回 `{users:[{user_id, uid_code, title_color, …}]}` |
+
+### 11.4 主题与表情
+
+| 方法 | 参数 | 说明 |
+|---|---|---|
+| `theme.check_updates` | `{}` | 已安装主题的更新，返回 `{items:[…]}` |
+| `theme.update_meta` | `theme_id`, `name`, `description` | 改自己上传的主题信息 |
+| `emoji.publish` | `media_id`, `name`, `category`, `is_gif` | 比 1.0.28 多了后三个 |
+
+### 11.5 小程序（`miniapp.*`）
+
+小程序包是 `.cip`（`assets/miniapps/*.cip`），客户端用 Lua 跑，**iOS 端没有这层运行时**，
+只能做商店浏览、卡片收发与文件管理。
+
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `miniapp.store` | `q`?, `sort`(`new`/`hot`), `mine`(0/1), `limit`, `offset` | `{my_uid, items:[…]}` |
+| `miniapp.get` | `id` 或 `app_id` | `{item:{…}}` |
+| `miniapp.download` | `id` | `{item:{pkg_ref, sha256, version}}`，`pkg_ref` 可直接 GET |
+| `miniapp.publish` | `pkg_media_id` | `{updated}` |
+| `miniapp.delete` | `id` | 空 |
+| `miniapp.update_meta` | `app_id`, `name`, `description` | 空 |
+
+`messages.send` 新增 `type=miniapp`，`body` 里是 `{app_id, page, query, title, desc}`；
+`moments.create` 同样支持 `miniapp` 字段。
+
+### 11.6 开放平台与 OAuth
+
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `open.my_apps` | `{}` | `{apps:[…]}` |
+| `open.create_app` | `name`, `app_id`?, `redirect_uri` | `{client_id, client_secret}`（凭证只在创建时给一次） |
+| `open.delete_app` | `client_id` | 空 |
+| `open.reset_secret` | `client_id` | `{client_secret}` |
+| `oauth.app_info` | `client_id` 或 `app_id` | `{app_name, …}` |
+| `oauth.authorize` | `client_id`, `app_id`, `app_name`, `scope`/`scopes`, `profile`? | 授权结果（`code`/`token`，未定） |
+
+### 11.7 旧币收银台
+
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `pay.prepare` | `attach`, `title`, `amount`, `to_uid`?, `out_trade_no` | `{prepay_id, app_id, app_name, client_id}` |
+| `pay.confirm_order` | `prepay_id` | 支付结果 |
+
+金额是**整数旧币**，没有小数。
+
+### 11.8 两个必须知道的坑
+
+1. **`me.*` / `moments.*` 里有一批不是方法，是主题图标槽位名**：
+   `me.notifs`（我的 · 通知中心）、`me.settings`、`me.profile`、`me.downloads`、
+   `me.my_reports`、`me.reviewer`、`me.client_review`、`moments.post`、`moments.liked`、
+   `emoji.add`、`chat.miniapp_mark` 都属于 `ThemeAssetManager` 的键，别当成 RPC 调用。
+2. **`messages.send` 的正文键在文本消息里叫 `text`，在其它类型里叫 `body`**：
+   1.1.x 的 `sendCardV3` 走 `body`，纯文本走 `text`，两个都带最稳。
