@@ -6,8 +6,8 @@
 
 | 分支 | 界面 | 最低系统 | 版本 | 适合谁 |
 | --- | --- | --- | --- | --- |
-| `master`（当前） | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.3 (25) | 新系统，默认用这个 |
-| [`ios12`](https://github.com/ningweb1145/oldchat-ios/tree/ios12) | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.3 (25) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
+| `master`（当前） | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.4 (26) | 新系统，默认用这个 |
+| [`ios12`](https://github.com/ningweb1145/oldchat-ios/tree/ios12) | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.4 (26) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
 
 两个分支的 Bundle ID 都是 `oldchat.cn.mcl.ios`，装哪个都能覆盖安装，聊天记录和登录态保留。
 iOS 12 版把 SwiftUI 换成 UIKit、async-await 换成同步回调、Combine 换成 NotificationCenter、
@@ -46,6 +46,15 @@ CryptoKit 换成纯 Swift 密码学，协议层与 master 完全相同。
 
 - 好友申请列表与同意/拒绝、按用户名/旧号/UID 搜人、加好友附言、备注、删好友
 - 朋友圈：发布多图、点赞、评论、删除、查看某人的朋友圈
+
+**新接口（1.1.x）**
+
+- 群邀请：通讯录「群邀请」列表，接受后直接进入该群
+- 群成员禁言：群资料里点成员，禁言 1 小时 / 24 小时 / 解除
+- 举报：资料页右上角「举报」，选类型填说明；「我 → 我的举报」看进度
+- 账号注销：设置 → 账号 → 注销账号，密码 + 输入「注销」双重确认
+- 先锋榜：我 → 先锋榜
+- 主题更新检查、小程序卡片渲染所需字段已在接口层就位
 
 **账号**
 
@@ -139,6 +148,7 @@ iOS 12 的老设备请到 [`v2.3.2-ios12`](https://github.com/ningweb1145/oldcha
 
 | 版本 | 主要变化 |
 |---|---|
+| 2.3.4 | 跟到服务端 1.1.x：群邀请与审批、成员禁言、举报提交与我的举报、账号注销、先锋榜、主题更新检查；启动屏与首屏同色，点开就是界面 |
 | 2.3.3 | 多账号：账号簿存 Keychain、登录页一键切换、消息缓存按账号隔离；启动屏去掉文字与动画 |
 | 2.3.2 | `ios12` 分支：UIKit 全功能重写，最低 iOS 12.0，内嵌 Swift 运行时 + LaunchScreen.storyboard |
 | 2.3.1 | 群聊 @ 提醒（输入 @ 选人 / 长按头像），发送名片 |
