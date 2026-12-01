@@ -7,7 +7,8 @@
 import UIKit
 
 enum Theme12 {
-    static let bg = UIColor(white: 0.957, alpha: 1)
+    /// 与启动屏（LaunchBackground）同一个色，从点图标到界面不会闪一下
+    static let bg = UIColor(red: 0.941, green: 0.961, blue: 0.984, alpha: 1)
     static let surface = UIColor.white
     static let primary = UIColor(red: 0.29, green: 0.42, blue: 0.61, alpha: 1)
     static let onPrimary = UIColor.white
