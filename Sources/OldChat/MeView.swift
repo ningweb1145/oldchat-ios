@@ -25,11 +25,15 @@ struct MeView: View {
                         M3Row(icon: "paintpalette", title: "外观", subtitle: "主题色 · \(colorName)") { route = .appearance }
                         divider
                         M3Row(icon: "photo.on.rectangle", title: "我的朋友圈", subtitle: "发过的动态") { route = .moments }
+                        divider
+                        M3Row(icon: "flag", title: "我的举报", subtitle: "提交过的记录") { route = .reports }
                     }
                     .m3Card(m)
 
                     VStack(spacing: 0) {
                         M3Row(icon: "crown", title: "称号", subtitle: Prefs.userTitle.isEmpty ? "去挑一个" : Prefs.userTitle) { route = .titles }
+                        divider
+                        M3Row(icon: "star", title: "先锋榜", subtitle: "最早的一批用户") { route = .pioneers }
                         divider
                         M3Row(icon: "gearshape", title: "设置", subtitle: "服务器、自检、缓存") { route = .settings }
                     }
@@ -88,6 +92,9 @@ struct MeView: View {
         case .titles: TitlesView()
         case .scratch: ScratchView().environmentObject(store)
         case .settings: SettingsView().environmentObject(store)
+        case .invites: InviteListView().environmentObject(store)
+        case .pioneers: PioneerView()
+        case .reports: MyReportsView()
         }
     }
 
@@ -197,6 +204,7 @@ struct MeView: View {
 
 enum MeRoute: String, Identifiable {
     case edit, security, appearance, moments, titles, scratch, settings
+    case invites, pioneers, reports
     var id: String { rawValue }
 }
 
@@ -357,6 +365,7 @@ struct SecurityView: View {
     @State private var message = ""
     @State private var error = ""
     @State private var cooldown = 0
+    @State private var showDelete = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -413,12 +422,24 @@ struct SecurityView: View {
                              icon: mode == 0 ? "key" : "envelope.badge", fullWidth: true, enabled: !busy) {
                         submit()
                     }
+
+                    Button { showDelete = true } label: {
+                        Text("注销账号")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(m.error)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 16)
+                            .m3Card(m)
+                    }
+                    .buttonStyle(PressStyle())
+                    .padding(.top, 6)
                 }
                 .padding(18)
             }
             .background(m.surface.ignoresSafeArea())
             .navigationBarTitle("账号安全", displayMode: .inline)
             .navigationBarItems(leading: Button("关闭") { presentation.wrappedValue.dismiss() })
+            .sheet(isPresented: $showDelete) { DeleteAccountSheet() }
         }
         .onReceive(ticker) { _ in if cooldown > 0 { cooldown -= 1 } }
     }
