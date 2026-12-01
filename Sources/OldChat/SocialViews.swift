@@ -447,6 +447,9 @@ struct DeleteAccountSheet: View {
                     busy = false
                     presentation.wrappedValue.dismiss()
                     AccountBook.remove(uid: Prefs.uid)
+                    // 先清掉当前账号再退出，否则 logout 里的 captureCurrent 会把它又写回账号簿
+                    Prefs.clearAccount()
+                    AccountBook.setCurrent(0)
                     store.logout()
                 }
             } catch {

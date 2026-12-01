@@ -81,7 +81,9 @@ final class Invites12ViewController: UIViewController, UITableViewDataSource, UI
         cell.detailTextLabel?.textColor = Theme12.sub
         cell.accessoryType = item.status.isEmpty || item.status == "pending" ? .disclosureIndicator : .none
 
+        cell.contentView.viewWithTag(999)?.removeFromSuperview()
         let avatar = AvatarView12()
+        avatar.tag = 999
         avatar.translatesAutoresizingMaskIntoConstraints = false
         cell.contentView.addSubview(avatar)
         NSLayoutConstraint.activate([
@@ -200,7 +202,9 @@ final class Pioneers12ViewController: UIViewController, UITableViewDataSource {
         cell.detailTextLabel?.textColor = Theme12.sub
         cell.selectionStyle = .none
 
+        cell.contentView.viewWithTag(999)?.removeFromSuperview()
         let avatar = AvatarView12()
+        avatar.tag = 999
         avatar.translatesAutoresizingMaskIntoConstraints = false
         cell.contentView.addSubview(avatar)
         NSLayoutConstraint.activate([
@@ -363,6 +367,10 @@ enum DeleteAccount12Flow {
                     return
                 }
                 AccountBook.remove(uid: Prefs.uid)
+                // 先清当前账号，避免账号簿/登录态把它留下
+                Prefs.clearAccount()
+                AccountBook.setCurrent(0)
+                Store12.shared.stop()
                 done()
             }
         }
