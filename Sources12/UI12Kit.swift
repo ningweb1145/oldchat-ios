@@ -220,6 +220,22 @@ enum UI12 {
         view.present(box, animated: true, completion: nil)
     }
 
+    /// 带密码输入的确认框（注销账号要用）
+    static func promptSecure(_ title: String, placeholder: String, on view: UIViewController,
+                             action: @escaping (String) -> Void) {
+        let box = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        box.addTextField { field in
+            field.placeholder = placeholder
+            field.isSecureTextEntry = true
+            field.autocapitalizationType = .none
+        }
+        box.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
+        box.addAction(UIAlertAction(title: "确定", style: .default) { _ in
+            action(box.textFields?.first?.text ?? "")
+        })
+        view.present(box, animated: true, completion: nil)
+    }
+
     static func actionSheet(_ title: String, on view: UIViewController,
                             items: [(String, UIAlertAction.Style, () -> Void)]) {
         let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)

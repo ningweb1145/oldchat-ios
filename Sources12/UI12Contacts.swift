@@ -99,13 +99,13 @@ final class Contacts12ViewController: UIViewController, UITableViewDelegate, UIT
     func numberOfSections(in tableView: UITableView) -> Int { 3 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section == 0 { return requestRows.isEmpty ? 0 : 1 }
+        if section == 0 { return 2 }
         if section == 1 { return groupRows.count }
         return friendRows.count
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if section == 0 { return requestRows.isEmpty ? nil : "新的朋友" }
+        if section == 0 { return "新的朋友" }
         if section == 1 { return groupRows.isEmpty ? nil : "群聊" }
         return friendRows.isEmpty ? "还没有好友" : "好友"
     }
@@ -114,9 +114,15 @@ final class Contacts12ViewController: UIViewController, UITableViewDelegate, UIT
         let cell = tableView.dequeueReusableCell(withIdentifier: ContactCell12.reuseID, for: indexPath)
         guard let cell = cell as? ContactCell12 else { return UITableViewCell() }
         if indexPath.section == 0 {
-            cell.avatar.set(id: 999, name: "新", avatar: "", size: 40)
-            cell.titleLabel.text = "好友申请"
-            cell.subLabel.text = "\(requestRows.count) 条待处理"
+            if indexPath.row == 0 {
+                cell.avatar.set(id: 999, name: "新", avatar: "", size: 40)
+                cell.titleLabel.text = "好友申请"
+                cell.subLabel.text = requestRows.isEmpty ? "暂无新的申请" : "\(requestRows.count) 条待处理"
+            } else {
+                cell.avatar.set(id: 998, name: "群", avatar: "", size: 40)
+                cell.titleLabel.text = "群邀请"
+                cell.subLabel.text = "别人邀请你加入的群"
+            }
         } else if indexPath.section == 1 {
             let group = groupRows[indexPath.row]
             cell.avatar.set(id: group.chatID, name: group.displayTitle, avatar: group.avatar, size: 40)
@@ -135,7 +141,13 @@ final class Contacts12ViewController: UIViewController, UITableViewDelegate, UIT
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == 0 {
-            showRequests()
+            if indexPath.row == 0 {
+                showRequests()
+            } else {
+                let invites = Invites12ViewController()
+                invites.hidesBottomBarWhenPushed = true
+                navigationController?.pushViewController(invites, animated: true)
+            }
         } else if indexPath.section == 1 {
             let group = groupRows[indexPath.row]
             let chat = Chat12ViewController(chatID: group.chatID, title: group.displayTitle,
@@ -222,10 +234,20 @@ final class Profile12ViewController: UIViewController {
 
     required init?(coder: NSCoder) { fatalError("不支持 Storyboard") }
 
+    @objc private func reportTapped() {
+        let shown = (profile?.display).map { $0.isEmpty ? fallbackName : $0 } ?? fallbackName
+        Report12Flow.start(userID: uid, chatID: 0, name: shown, on: self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "资料"
         view.backgroundColor = Theme12.bg
+
+        if uid > 0, uid != Prefs.uid {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title: "举报", style: .plain,
+                                                               target: self, action: #selector(reportTapped))
+        }
 
         avatar.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.font = UIFont.systemFont(ofSize: 20, weight: .semibold)

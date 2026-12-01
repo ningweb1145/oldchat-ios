@@ -292,6 +292,30 @@ struct ChatInfoView: View {
             buttons.append(.default(Text("修改群昵称")) {
                 showNick = true
             })
+            buttons.append(.default(Text("禁言 1 小时")) {
+                Task {
+                    do {
+                        try await ApiSocial.banMember(chatID: chatID, userID: member.uid, minutes: 60)
+                        await MainActor.run { store.show("已禁言 1 小时") }
+                    } catch { await MainActor.run { store.show(error.localizedDescription) } }
+                }
+            })
+            buttons.append(.default(Text("禁言 24 小时")) {
+                Task {
+                    do {
+                        try await ApiSocial.banMember(chatID: chatID, userID: member.uid, minutes: 1440)
+                        await MainActor.run { store.show("已禁言 24 小时") }
+                    } catch { await MainActor.run { store.show(error.localizedDescription) } }
+                }
+            })
+            buttons.append(.default(Text("解除禁言")) {
+                Task {
+                    do {
+                        try await ApiSocial.banMember(chatID: chatID, userID: member.uid, minutes: 0)
+                        await MainActor.run { store.show("已解除禁言") }
+                    } catch { await MainActor.run { store.show(error.localizedDescription) } }
+                }
+            })
             buttons.append(.destructive(Text("移出群聊")) {
                 Task {
                     do {

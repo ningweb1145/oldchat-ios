@@ -77,7 +77,9 @@ final class Me12ViewController: UIViewController, UITableViewDelegate, UITableVi
     private let avatar = AvatarView12()
     private let nameLabel = UILabel()
     private let subLabel = UILabel()
-    private let rows: [(String, String)] = [("我的资料", ""), ("朋友圈", ""), ("设置", "")]
+    private let rows: [(String, String)] = [("我的资料", ""), ("朋友圈", ""),
+                                            ("群邀请", ""), ("先锋榜", ""),
+                                            ("我的举报", ""), ("设置", "")]
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -164,6 +166,18 @@ final class Me12ViewController: UIViewController, UITableViewDelegate, UITableVi
             let moments = Moments12ViewController(uid: Prefs.uid)
             moments.hidesBottomBarWhenPushed = true
             navigationController?.pushViewController(moments, animated: true)
+        case 2:
+            let invites = Invites12ViewController()
+            invites.hidesBottomBarWhenPushed = true
+            navigationController?.pushViewController(invites, animated: true)
+        case 3:
+            let pioneers = Pioneers12ViewController()
+            pioneers.hidesBottomBarWhenPushed = true
+            navigationController?.pushViewController(pioneers, animated: true)
+        case 4:
+            let reports = Reports12ViewController()
+            reports.hidesBottomBarWhenPushed = true
+            navigationController?.pushViewController(reports, animated: true)
         default:
             let settings = Settings12ViewController()
             settings.hidesBottomBarWhenPushed = true
@@ -211,7 +225,7 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
     func numberOfSections(in tableView: UITableView) -> Int { 4 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section == 0 { return 3 }
+        if section == 0 { return 4 }
         if section == 1 { return 2 }
         if section == 2 { return 2 + slices.count }
         return 1
@@ -240,9 +254,12 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
             } else if indexPath.row == 1 {
                 cell.textLabel?.text = "切换账号"
                 cell.accessoryType = .disclosureIndicator
-            } else {
+            } else if indexPath.row == 2 {
                 cell.textLabel?.text = "添加账号"
                 cell.textLabel?.textColor = Theme12.primary
+            } else {
+                cell.textLabel?.text = "注销账号"
+                cell.textLabel?.textColor = Theme12.danger
             }
         } else if indexPath.section == 1 {
             if indexPath.row == 0 {
@@ -285,6 +302,12 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
                 UI12.confirm("添加账号", "当前账号会退到登录页，保存的账号仍可随时切回",
                              destructive: "继续", on: self) {
                     Store12.shared.prepareAddAccount()
+                }
+            } else {
+                DeleteAccount12Flow.start(on: self) {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .oc12LoginStateChanged, object: nil)
+                    }
                 }
             }
         } else if indexPath.section == 1 {
@@ -386,6 +409,24 @@ final class GroupInfo12ViewController: UIViewController, UITableViewDelegate, UI
         }
     }
 
+    private func ban(_ member: ChatMember, minutes: Int) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var error: String?
+            do {
+                try Api.banMember(chatID: self.chatID, userID: member.uid, minutes: minutes)
+            } catch let e {
+                error = e.localizedDescription
+            }
+            DispatchQueue.main.async {
+                if let error = error {
+                    UI12.alert("操作失败", error, on: self)
+                } else {
+                    UI12.toast(minutes == 0 ? "已解除禁言" : "已禁言", on: self.view)
+                }
+            }
+        }
+    }
+
     func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -445,6 +486,16 @@ final class GroupInfo12ViewController: UIViewController, UITableViewDelegate, UI
             return
         }
         if indexPath.section == 1 {
+            if indexPath.row < memberList.count {
+                let member = memberList[indexPath.row]
+                guard member.uid != Prefs.uid else { return }
+                UI12.actionSheet(member.display, on: self, items: [
+                    ("禁言 1 小时", .default, { [weak self] in self?.ban(member, minutes: 60) }),
+                    ("禁言 24 小时", .default, { [weak self] in self?.ban(member, minutes: 1440) }),
+                    ("解除禁言", .default, { [weak self] in self?.ban(member, minutes: 0) }),
+                ])
+                return
+            }
             if indexPath.row == memberList.count {
                 UI12.confirm("退出群聊", "退出后就收不到这个群的消息了", destructive: "退出", on: self) {
                     DispatchQueue.global(qos: .userInitiated).async {

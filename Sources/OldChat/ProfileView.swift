@@ -41,6 +41,7 @@ struct UserProfileView: View {
     @State private var profile: UserProfile?
     @State private var loading = true
     @State private var loadError = ""
+    @State private var showReport = false
 
     @State private var moments: [Moment] = []
     @State private var momentsLoading = true
@@ -124,10 +125,22 @@ struct UserProfileView: View {
         }
         .background(m.surface.ignoresSafeArea())
         .navigationBarTitle("", displayMode: .inline)
-        .navigationBarItems(trailing: isSheet ? AnyView(
-            Button("关闭") { presentation.wrappedValue.dismiss() }
-                .foregroundColor(m.primary)
-        ) : AnyView(EmptyView()))
+        .navigationBarItems(trailing: AnyView(
+            HStack(spacing: 10) {
+                if uid > 0, uid != Prefs.uid {
+                    Button { showReport = true } label: {
+                        Image(systemName: "ellipsis.circle").foregroundColor(m.primary)
+                    }
+                }
+                if isSheet {
+                    Button("关闭") { presentation.wrappedValue.dismiss() }
+                        .foregroundColor(m.primary)
+                }
+            }
+        ))
+        .sheet(isPresented: $showReport) {
+            ReportUserSheet(userID: uid, chatID: 0, name: profile?.display ?? fallbackName)
+        }
         .sheet(isPresented: $showAdd) {
             AddFriendSheet(user: addTarget) { onFriendRequestSent() }
                 .environmentObject(store)

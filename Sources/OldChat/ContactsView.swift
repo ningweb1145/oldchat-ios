@@ -7,6 +7,7 @@ struct ContactsView: View {
     @State private var query = ""
     @State private var showSearch = false
     @State private var showRequests = false
+    @State private var showInvites = false
 
     private var filtered: [Friend] {
         let list = store.friends.sorted { $0.display.localizedCompare($1.display) == .orderedAscending }
@@ -27,6 +28,11 @@ struct ContactsView: View {
                                  subtitle: store.pendingRequests > 0 ? "\(store.pendingRequests) 条待处理" : "好友申请",
                                  tint: m.tertiary, badge: store.pendingRequests) {
                             showRequests = true
+                        }
+
+                        entryRow(icon: "envelope.badge", title: "群邀请",
+                                 subtitle: "别人邀请你加入的群", tint: m.primary, badge: 0) {
+                            showInvites = true
                         }
 
                         if filtered.isEmpty {
@@ -52,6 +58,7 @@ struct ContactsView: View {
         .nativeSwipeBack()
             .sheet(isPresented: $showSearch) { UserSearchView().environmentObject(store) }
             .sheet(isPresented: $showRequests) { NewFriendsView().environmentObject(store) }
+            .sheet(isPresented: $showInvites) { InviteListView().environmentObject(store) }
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
