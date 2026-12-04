@@ -241,6 +241,7 @@ struct EmojiBoard: View {
                                             .padding(8)
                                     }
                                     .aspectRatio(1, contentMode: .fit)
+                                    .frame(maxWidth: .infinity)
 
                                     if book.isSaved(mediaID: item.mediaID, remote: item.url) {
                                         Image(systemName: "bookmark.fill")

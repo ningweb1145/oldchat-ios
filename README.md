@@ -6,8 +6,8 @@
 
 | 分支 | 界面 | 最低系统 | 版本 | 适合谁 |
 | --- | --- | --- | --- | --- |
-| `master`（当前） | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.4 (26) | 新系统，默认用这个 |
-| [`ios12`](https://github.com/ningweb1145/oldchat-ios/tree/ios12) | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.4 (26) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
+| `master`（当前） | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.5 (27) | 新系统，默认用这个 |
+| [`ios12`](https://github.com/ningweb1145/oldchat-ios/tree/ios12) | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.5 (27) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
 
 两个分支的 Bundle ID 都是 `oldchat.cn.mcl.ios`，装哪个都能覆盖安装，聊天记录和登录态保留。
 iOS 12 版把 SwiftUI 换成 UIKit、async-await 换成同步回调、Combine 换成 NotificationCenter、
@@ -36,6 +36,16 @@ CryptoKit 换成纯 Swift 密码学，协议层与 master 完全相同。
 - 相册图片（压缩后上传）、系统文件选择器、录音上传
 - 红包、名片（选好友或群，发 `type=7` 的 `{"card":{...}}`）
 - 合并转发（多选会话）
+- **表情**：聊天输入栏「+ → 表情」打开面板，分「我的 / 表情广场」两页
+  - 我的：从相册添加，点一下直接发送；长按可复制图片或删除
+  - 广场：挑喜欢的「收藏」，图片当场下载到本机；收藏过的会打书签角标
+  - 发出的是带 `{"emoji":1}` 标记的图片消息，两端都按无气泡小贴纸渲染
+
+**个性化**
+
+- **主页背景**：我 → 外观 → 主页背景，选一张相册图片，自动裁切压缩后存进 App 自己的目录
+  （不保存相册地址或外链），可调模糊与压暗；会话列表的卡片会变成半透明，文字始终清楚
+- 主题色、自定义色相、跟随系统 / 浅色 / 深色
 
 **群聊**
 
@@ -142,12 +152,13 @@ xcrun --sdk iphoneos swiftc -sdk "$SDK" \
 2. 用 Sideloadly / AltStore 重签安装（需要自己的 Apple ID，免费证书 7 天有效）
 3. 首次启动填服务器地址、账号密码
 
-iOS 12 的老设备请到 [`v2.3.2-ios12`](https://github.com/ningweb1145/oldchat-ios/releases/tag/v2.3.2-ios12) 下载 UIKit 版。
+iOS 12 的老设备请到 [`v2.3.5-ios12`](https://github.com/ningweb1145/oldchat-ios/releases/tag/v2.3.5-ios12) 下载 UIKit 版。
 
 ## 版本
 
 | 版本 | 主要变化 |
 |---|---|
+| 2.3.5 | 主页背景图（本机存图，可调模糊/压暗）；聊天「更多 → 表情」面板：相册添加、广场收藏、贴纸发送 |
 | 2.3.4 | 跟到服务端 1.1.x：群邀请与审批、成员禁言、举报提交与我的举报、账号注销、先锋榜、主题更新检查；启动屏与首屏同色，点开就是界面 |
 | 2.3.3 | 多账号：账号簿存 Keychain、登录页一键切换、消息缓存按账号隔离；启动屏去掉文字与动画 |
 | 2.3.2 | `ios12` 分支：UIKit 全功能重写，最低 iOS 12.0，内嵌 Swift 运行时 + LaunchScreen.storyboard |

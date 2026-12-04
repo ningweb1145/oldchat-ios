@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import UIKit
 
 // MARK: - 本机图片仓库
