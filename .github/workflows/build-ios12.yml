@@ -22,6 +22,9 @@ on:
       - "Resources/**"
       - ".github/workflows/build-ios12.yml"
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15-intel
@@ -152,6 +155,20 @@ jobs:
           path: build/*.ipa
           if-no-files-found: warn
           retention-days: 30
+
+      - name: 同步到 Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IPA=$(ls build/*.ipa | head -1)
+          VER=$(plutil -extract CFBundleShortVersionString raw iOS12/Info.plist)
+          TAG="v${VER}-ios12"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "旧聊 ${VER} · iOS 12 分支" --notes "见仓库 README"
+          gh release upload "$TAG" "${IPA}#OldChat-iOS-12-${VER}.ipa" --clobber
+          echo "已上传 ${TAG}"
 
       - name: 失败日志
         if: failure()
