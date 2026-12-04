@@ -46,7 +46,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
     private var collection: UICollectionView!
     private let emptyLabel = UILabel()
 
-    private var tab = 0
+    private var segmentTab = 0
     private var plaza: [EmojiItem] = []
     private var loadingPlaza = false
     private var sending = false
@@ -128,7 +128,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
     }
 
     private func updateRightButton() {
-        if tab == 0 {
+        if segmentTab == 0 {
             navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add,
                                                                 target: self, action: #selector(addTapped))
         } else {
@@ -138,15 +138,15 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
     }
 
     @objc private func switched() {
-        tab = segment.selectedSegmentIndex
+        segmentTab = segment.selectedSegmentIndex
         updateRightButton()
         refreshEmpty()
         collection.reloadData()
-        if tab == 1 && plaza.isEmpty && !loadingPlaza { loadPlaza() }
+        if segmentTab == 1 && plaza.isEmpty && !loadingPlaza { loadPlaza() }
     }
 
     private func refreshEmpty() {
-        if tab == 0 {
+        if segmentTab == 0 {
             emptyLabel.isHidden = !mine.isEmpty
             emptyLabel.text = mine.isEmpty
                 ? "还没有收藏的表情\n点右上角 ＋ 从相册添加，或者去广场挑几个"
@@ -186,7 +186,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
     // MARK: 集合
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        tab == 0 ? mine.count : plaza.count
+        segmentTab == 0 ? mine.count : plaza.count
     }
 
     func collectionView(_ collectionView: UICollectionView,
@@ -201,7 +201,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
                         cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: EmojiCell12.reuseID,
                                                       for: indexPath) as! EmojiCell12
-        if tab == 0 {
+        if segmentTab == 0 {
             let emoji = mine[indexPath.item]
             cell.prepare(token: emoji.id)
             cell.imageView.image = EmojiBook12.shared.image(for: emoji)
@@ -221,7 +221,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        if tab == 0 {
+        if segmentTab == 0 {
             send(mine[indexPath.item])
         } else {
             let item = plaza[indexPath.item]
@@ -235,7 +235,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
     // MARK: 长按删除
 
     @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, tab == 0 else { return }
+        guard gesture.state == .began, segmentTab == 0 else { return }
         let point = gesture.location(in: collection)
         guard let indexPath = collection.indexPathForItem(at: point),
               indexPath.item < mine.count else { return }
