@@ -336,6 +336,8 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
                     return
                 }
                 self.collection.reloadData()
+                // send() 自己会把 sending 置位，这里先放掉，否则会被守卫吞掉
+                self.sending = false
                 self.send(saved)
             }
         }

@@ -160,10 +160,10 @@ final class Chats12ViewController: UIViewController, UITableViewDelegate, UITabl
         table.reloadData()
     }
 
-    /// 主页背景：图片铺满 + 系统模糊 + 一层底色，卡片用 88% 白，文字始终清楚
+    /// 主页背景：预模糊图铺满 + 一层底色，卡片用 88% 白，文字始终清楚
     private func installBackground() {
         table.backgroundView = nil
-        guard let image = HomeBackground12.shared.image else {
+        guard let image = HomeBackground12.shared.blurred ?? HomeBackground12.shared.image else {
             table.backgroundColor = Theme12.surface
             return
         }
@@ -178,10 +178,6 @@ final class Chats12ViewController: UIViewController, UITableViewDelegate, UITabl
         picture.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(picture)
 
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
-        blur.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(blur)
-
         let dim = UIView()
         dim.backgroundColor = Theme12.bg.withAlphaComponent(HomeBackground12.shared.dim)
         dim.translatesAutoresizingMaskIntoConstraints = false
@@ -192,10 +188,6 @@ final class Chats12ViewController: UIViewController, UITableViewDelegate, UITabl
             picture.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             picture.topAnchor.constraint(equalTo: box.topAnchor),
             picture.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            blur.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            blur.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            blur.topAnchor.constraint(equalTo: box.topAnchor),
-            blur.bottomAnchor.constraint(equalTo: box.bottomAnchor),
             dim.leadingAnchor.constraint(equalTo: box.leadingAnchor),
             dim.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             dim.topAnchor.constraint(equalTo: box.topAnchor),

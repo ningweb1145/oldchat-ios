@@ -6,6 +6,7 @@
 
 import Foundation
 import UIKit
+import CoreImage
 
 enum Personal12 {
     static var root: URL {
@@ -20,6 +21,8 @@ enum Personal12 {
     }
 
     static var homeURL: URL { root.appendingPathComponent("home.jpg") }
+    /// 预先高斯模糊过的一张，列表直接用，省得每帧实时模糊
+    static var blurURL: URL { root.appendingPathComponent("home_blur.jpg") }
 
     static var emojiDir: URL {
         let dir = root.appendingPathComponent("Emoji", isDirectory: true)
@@ -36,12 +39,24 @@ enum Personal12 {
         FileManager.default.fileExists(atPath: homeURL.path)
     }
 
+    /// 离屏高斯模糊（老设备上一千像素的图几十毫秒）
+    static func blur(_ image: UIImage, radius: CGFloat) -> UIImage? {
+        guard let input = CIImage(image: image) else { return nil }
+        guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        guard let output = filter.outputImage else { return nil }
+        let context = CIContext(options: [.useSoftwareRenderer: false])
+        guard let cg = context.createCGImage(output, from: input.extent) else { return nil }
+        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
+    }
+
     static func size(of url: URL) -> Int {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0
     }
 
     static func totalBytes() -> Int {
-        var total = size(of: homeURL) + size(of: indexURL)
+        var total = size(of: homeURL) + size(of: blurURL) + size(of: indexURL)
         if let list = try? FileManager.default.contentsOfDirectory(at: emojiDir,
                                                                    includingPropertiesForKeys: nil,
                                                                    options: []) {
@@ -62,6 +77,8 @@ final class HomeBackground12 {
     static let shared = HomeBackground12()
 
     private(set) var image: UIImage?
+    /// 列表用的模糊版；没有单独模糊图时退回原图
+    private(set) var blurred: UIImage?
 
     /// 0…0.6，压在模糊层上的底色浓度
     var dim: CGFloat {
@@ -78,6 +95,7 @@ final class HomeBackground12 {
 
     func reload() {
         image = Personal12.hasHome() ? UIImage(contentsOfFile: Personal12.homeURL.path) : nil
+        blurred = UIImage(contentsOfFile: Personal12.blurURL.path) ?? image
     }
 
     /// 存像素，不存相册地址
@@ -91,13 +109,23 @@ final class HomeBackground12 {
             return false
         }
         image = UIImage(data: data) ?? img
+        // 顺手做一张模糊图，列表滚动时不用实时模糊
+        if let small = Personal12.blur(img, radius: 22),
+           let blurData = small.jpegData(compressionQuality: 0.82) {
+            try? blurData.write(to: Personal12.blurURL, options: .atomic)
+            blurred = small
+        } else {
+            blurred = image
+        }
         NotificationCenter.default.post(name: .oc12HomeBackgroundChanged, object: nil)
         return true
     }
 
     func clear() {
         try? FileManager.default.removeItem(at: Personal12.homeURL)
+        try? FileManager.default.removeItem(at: Personal12.blurURL)
         image = nil
+        blurred = nil
         NotificationCenter.default.post(name: .oc12HomeBackgroundChanged, object: nil)
     }
 }
