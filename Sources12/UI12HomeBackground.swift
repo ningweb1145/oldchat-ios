@@ -79,8 +79,8 @@ final class HomeBackground12ViewController: UIViewController, UITableViewDelegat
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
             cell.selectionStyle = .none
             cell.backgroundColor = Theme12.surface
-            let box = UIView(frame: CGRect(x: 16, y: 12, width: tableView.bounds.width - 32, height: 154))
-            box.autoresizingMask = [.flexibleWidth]
+            let box = UIView()
+            box.translatesAutoresizingMaskIntoConstraints = false
             box.backgroundColor = Theme12.bg
             box.layer.cornerRadius = 12
             box.clipsToBounds = true
@@ -88,24 +88,43 @@ final class HomeBackground12ViewController: UIViewController, UITableViewDelegat
                 let iv = UIImageView(image: image)
                 iv.contentMode = .scaleAspectFill
                 iv.clipsToBounds = true
-                iv.frame = box.bounds
-                iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                iv.translatesAutoresizingMaskIntoConstraints = false
                 box.addSubview(iv)
-                let shade = UIView(frame: box.bounds)
-                shade.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                let shade = UIView()
+                shade.translatesAutoresizingMaskIntoConstraints = false
                 shade.backgroundColor = Theme12.bg.withAlphaComponent(HomeBackground12.shared.dim)
                 box.addSubview(shade)
+                NSLayoutConstraint.activate([
+                    iv.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                    iv.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+                    iv.topAnchor.constraint(equalTo: box.topAnchor),
+                    iv.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+                    shade.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                    shade.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+                    shade.topAnchor.constraint(equalTo: box.topAnchor),
+                    shade.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+                ])
             } else {
                 let label = UILabel()
                 label.text = "还没有设置背景"
                 label.font = UIFont.systemFont(ofSize: 12.5)
                 label.textColor = Theme12.sub
                 label.textAlignment = .center
-                label.frame = box.bounds
-                label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                label.translatesAutoresizingMaskIntoConstraints = false
                 box.addSubview(label)
+                NSLayoutConstraint.activate([
+                    label.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+                    label.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+                ])
             }
             cell.contentView.addSubview(box)
+            // grouped 样式的 cell 本身已经左右各留了 16，这里再贴边就会溢出到屏幕外
+            NSLayoutConstraint.activate([
+                box.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
+                box.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
+                box.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 12),
+                box.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -12),
+            ])
             return cell
         }
 
@@ -113,16 +132,23 @@ final class HomeBackground12ViewController: UIViewController, UITableViewDelegat
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
             cell.selectionStyle = .none
             cell.backgroundColor = Theme12.surface
-            dimSlider.frame = CGRect(x: 16, y: 34, width: tableView.bounds.width - 110, height: 30)
-            dimSlider.autoresizingMask = [.flexibleWidth]
-            dimValue.frame = CGRect(x: tableView.bounds.width - 86, y: 0, width: 70, height: 78)
-            dimValue.autoresizingMask = [.flexibleLeftMargin]
+            dimSlider.translatesAutoresizingMaskIntoConstraints = false
+            dimValue.translatesAutoresizingMaskIntoConstraints = false
             dimValue.font = UIFont.systemFont(ofSize: 12.5)
             dimValue.textColor = Theme12.sub
             dimValue.textAlignment = .right
             dimValue.text = "\(Int((HomeBackground12.shared.dim * 100).rounded()))%"
             cell.contentView.addSubview(dimSlider)
             cell.contentView.addSubview(dimValue)
+            NSLayoutConstraint.activate([
+                dimSlider.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
+                dimSlider.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
+                dimSlider.trailingAnchor.constraint(equalTo: dimValue.leadingAnchor, constant: -12),
+
+                dimValue.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+                dimValue.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
+                dimValue.widthAnchor.constraint(equalToConstant: 52),
+            ])
             return cell
         }
 
@@ -172,11 +198,15 @@ final class HomeBackground12ViewController: UIViewController, UITableViewDelegat
                                didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         picker.dismiss(animated: true, completion: nil)
         guard let image = (info[.editedImage] as? UIImage) ?? (info[.originalImage] as? UIImage) else { return }
-        if HomeBackground12.shared.save(image) {
-            table.reloadData()
-            UI12.toast("主页背景已保存到本机", on: view)
-        } else {
-            UI12.toast("保存失败，换一张试试", on: view)
+        UI12.toast("正在保存…", on: view)
+        HomeBackground12.shared.save(image) { [weak self] ok in
+            guard let self = self else { return }
+            if ok {
+                self.table.reloadData()
+                UI12.toast("主页背景已保存到本机", on: self.view)
+            } else {
+                UI12.toast("保存失败，换一张试试", on: self.view)
+            }
         }
     }
 

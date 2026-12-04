@@ -51,6 +51,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
     private var loadingPlaza = false
     private var sending = false
     private var warming: Set<String> = []
+    private var lastWidth: CGFloat = 0
 
     init(chatID: Int) {
         self.chatID = chatID
@@ -119,6 +120,16 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
         collection.addGestureRecognizer(press)
 
         refreshEmpty()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // collection 首次布局前宽度是 0，四列会算成 56pt 的小格子；宽度定了再重算一次
+        let width = collection.bounds.width
+        if width > 0, abs(width - lastWidth) > 0.5 {
+            lastWidth = width
+            collection.collectionViewLayout.invalidateLayout()
+        }
     }
 
     // MARK: 顶栏

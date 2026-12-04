@@ -70,13 +70,79 @@ final class App12Delegate: UIResponder, UIApplicationDelegate {
         let contacts = UINavigationController(rootViewController: Contacts12ViewController())
         let discover = UINavigationController(rootViewController: Discover12ViewController())
         let me = UINavigationController(rootViewController: Me12ViewController())
-        chats.tabBarItem = UITabBarItem(title: "消息", image: nil, tag: 0)
-        contacts.tabBarItem = UITabBarItem(title: "联系人", image: nil, tag: 1)
-        discover.tabBarItem = UITabBarItem(title: "发现", image: nil, tag: 2)
-        me.tabBarItem = UITabBarItem(title: "我", image: nil, tag: 3)
+        chats.tabBarItem = UITabBarItem(title: "消息", image: TabIcons12.make(0), tag: 0)
+        contacts.tabBarItem = UITabBarItem(title: "联系人", image: TabIcons12.make(1), tag: 1)
+        discover.tabBarItem = UITabBarItem(title: "发现", image: TabIcons12.make(2), tag: 2)
+        me.tabBarItem = UITabBarItem(title: "我", image: TabIcons12.make(3), tag: 3)
         tabs.viewControllers = [chats, contacts, discover, me]
         tabs.tabBar.tintColor = Theme12.primary
+        tabs.tabBar.unselectedItemTintColor = Theme12.sub
         return tabs
+    }
+}
+
+// MARK: - 底栏图标
+
+/// iOS 12 没有 SF Symbols，图标只能用 Core Graphics 画。
+/// 统一 26×26、1.6pt 线宽，模板渲染，跟随 tintColor 变色。
+enum TabIcons12 {
+
+    static func make(_ kind: Int) -> UIImage {
+        let side: CGFloat = 26
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        let image = renderer.image { ctx in
+            let c = ctx.cgContext
+            UIColor.black.setStroke()
+            UIColor.black.setFill()
+            c.setLineWidth(1.6)
+            c.setLineCap(.round)
+            c.setLineJoin(.round)
+
+            switch kind {
+            case 0:     // 消息：圆角气泡 + 左下小尾巴
+                UIBezierPath(roundedRect: CGRect(x: 2.2, y: 3.6, width: 21.6, height: 15.6),
+                             cornerRadius: 5.2).stroke()
+                let tail = UIBezierPath()
+                tail.move(to: CGPoint(x: 7.2, y: 18.4))
+                tail.addLine(to: CGPoint(x: 7.2, y: 23.2))
+                tail.addLine(to: CGPoint(x: 12.4, y: 18.4))
+                tail.close()
+                tail.fill()
+
+            case 1:     // 联系人：一大一小两个人
+                UIBezierPath(ovalIn: CGRect(x: 6.4, y: 3.4, width: 7.6, height: 7.6)).stroke()
+                let body = UIBezierPath()
+                body.move(to: CGPoint(x: 2.6, y: 22.2))
+                body.addQuadCurve(to: CGPoint(x: 17.8, y: 22.2),
+                                  controlPoint: CGPoint(x: 10.2, y: 11.6))
+                body.stroke()
+
+                UIBezierPath(ovalIn: CGRect(x: 16.2, y: 5.6, width: 5.6, height: 5.6)).stroke()
+                let small = UIBezierPath()
+                small.move(to: CGPoint(x: 16.4, y: 21.4))
+                small.addQuadCurve(to: CGPoint(x: 23.4, y: 21.4),
+                                   controlPoint: CGPoint(x: 19.9, y: 15.4))
+                small.stroke()
+
+            case 2:     // 发现：圆 + 指针
+                UIBezierPath(ovalIn: CGRect(x: 3.2, y: 3.2, width: 19.6, height: 19.6)).stroke()
+                let needle = UIBezierPath()
+                needle.move(to: CGPoint(x: 17.2, y: 8.8))
+                needle.addLine(to: CGPoint(x: 8.8, y: 17.2))
+                needle.addLine(to: CGPoint(x: 11.6, y: 11.6))
+                needle.close()
+                needle.fill()
+
+            default:    // 我：头 + 肩
+                UIBezierPath(ovalIn: CGRect(x: 8.4, y: 3.8, width: 9.2, height: 9.2)).stroke()
+                let shoulder = UIBezierPath()
+                shoulder.move(to: CGPoint(x: 3.6, y: 22.4))
+                shoulder.addQuadCurve(to: CGPoint(x: 22.4, y: 22.4),
+                                      controlPoint: CGPoint(x: 13, y: 12.6))
+                shoulder.stroke()
+            }
+        }
+        return image.withRenderingMode(.alwaysTemplate)
     }
 }
 

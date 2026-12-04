@@ -304,6 +304,10 @@ final class ChatCell12: UITableViewCell {
     private var avatarWidth: NSLayoutConstraint!
     private var bubbleLeading: NSLayoutConstraint!
     private var bubbleTrailing: NSLayoutConstraint!
+    private var bubbleMinLeading: NSLayoutConstraint!
+    private var bubbleTop: NSLayoutConstraint!
+    private var timeLeading: NSLayoutConstraint!
+    private var timeTrailing: NSLayoutConstraint!
     private var pictureWidth: NSLayoutConstraint!
     private var pictureHeight: NSLayoutConstraint!
 
@@ -369,8 +373,18 @@ final class ChatCell12: UITableViewCell {
         pictureHeight = picture.heightAnchor.constraint(equalToConstant: 168)
         bubbleLeading = bubble.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 8)
         bubbleTrailing = bubble.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
+        // 自己的消息留出左侧最小边距。必须复用同一条约束，否则 cell 每次复用都会多挂一条，
+        // 别人消息也会被这条「>= 60」顶歪
+        bubbleMinLeading = bubble.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor,
+                                                           constant: 60)
+        bubbleTop = bubble.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
+        // 时间放气泡外侧：别人在右，自己在左。原来固定放右边，自己的消息会把时间顶出屏幕
+        timeLeading = timeLabel.leadingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: 6)
+        timeTrailing = timeLabel.trailingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: -6)
+        // 先给一个默认位置，避免 configure 之前布局有歧义
+        timeLeading.isActive = true
         NSLayoutConstraint.activate([
-            bubble.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            bubbleTop,
             bubble.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.72),
             bubble.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
 
@@ -398,7 +412,6 @@ final class ChatCell12: UITableViewCell {
             nameLabel.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 2),
             nameLabel.bottomAnchor.constraint(equalTo: bubble.topAnchor, constant: -2),
 
-            timeLabel.leadingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: 6),
             timeLabel.firstBaselineAnchor.constraint(equalTo: bodyLabel.firstBaselineAnchor),
         ])
 
@@ -426,6 +439,8 @@ final class ChatCell12: UITableViewCell {
 
         nameLabel.isHidden = !showName || mine
         nameLabel.text = "  \(message.senderName)"
+        // 群聊显示名字时给上面留出一行，否则名字会被 cell 顶边裁掉
+        bubbleTop.constant = nameLabel.isHidden ? 6 : 22
 
         avatar.set(id: message.senderID,
                    name: message.senderName,
@@ -434,9 +449,9 @@ final class ChatCell12: UITableViewCell {
 
         bubbleLeading.isActive = !mine
         bubbleTrailing.isActive = mine
-        if mine {
-            bubble.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 60).isActive = true
-        }
+        bubbleMinLeading.isActive = mine
+        timeLeading.isActive = !mine
+        timeTrailing.isActive = mine
         bubble.backgroundColor = isSticker ? .clear : (mine ? Theme12.bubbleOut : Theme12.bubbleIn)
         bubble.layer.cornerRadius = isSticker ? 0 : 14
 

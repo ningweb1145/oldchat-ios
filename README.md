@@ -7,7 +7,7 @@
 | 分支 | 界面 | 最低系统 | 版本 | 适合谁 |
 | --- | --- | --- | --- | --- |
 | `master` | SwiftUI + Material 3 Expressive | iOS 14.0 | 2.3.5 (27) | 新系统，默认用这个 |
-| `ios12`（当前） | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.5 (27) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
+| `ios12`（当前） | 全 UIKit，功能对齐 | iOS 12.0 | 2.3.6 (28) | iPhone 6 / 6s / 7 / 8 / X 等停在 iOS 12 的机器 |
 
 两个分支的 Bundle ID 都是 `oldchat.cn.mcl.ios`，装哪个都能覆盖安装，聊天记录和登录态保留。
 iOS 12 版把 SwiftUI 换成 UIKit、async-await 换成同步回调、Combine 换成 NotificationCenter、
@@ -138,12 +138,13 @@ xcrun --sdk iphoneos swiftc -sdk "$SDK" \
 2. 用 Sideloadly / AltStore 重签安装（需要自己的 Apple ID，免费证书 7 天有效）
 3. 首次启动填服务器地址、账号密码
 
-iOS 12 的老设备请到 [`v2.3.3-ios12`](https://github.com/ningweb1145/oldchat-ios/releases/tag/v2.3.3-ios12) 下载 UIKit 版。
+iOS 12 的老设备请到 [`v2.3.6-ios12`](https://github.com/ningweb1145/oldchat-ios/releases/tag/v2.3.6-ios12) 下载 UIKit 版。
 
 ## 版本
 
 | 版本 | 主要变化 |
 |---|---|
+| 2.3.6 | 界面修复：底栏补齐图标、会话列表底色/按压反馈、群聊名字被裁、自己消息时间越界、引用条压住输入框、主页背景预览溢出、表情格子尺寸、背景保存改后台 |
 | 2.3.5 | 主页背景图（本机存图）；聊天「更多 → 表情」面板：相册添加、广场收藏、贴纸发送 |
 | 2.3.4 | 跟到服务端 1.1.x：群邀请与审批、成员禁言、举报与我的举报、账号注销、先锋榜、主题更新检查 |
 | 2.3.3 | 多账号：账号簿存 Keychain、登录页一键切换、消息缓存按账号隔离；启动屏去掉文字与动画 |

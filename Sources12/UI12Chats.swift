@@ -16,11 +16,16 @@ final class DialogCell12: UITableViewCell {
     let timeLabel = UILabel()
     let badge = UILabel()
 
+    /// 卡片常态底色，按下时在它上面盖一层淡色
+    private var cardColor = Theme12.surface
+
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
-        selectionStyle = .none
+        // 用透明选中层接管高亮，保留 setHighlighted 回调但不出现系统灰底
+        selectionStyle = .default
+        selectedBackgroundView = UIView()
         accessoryType = .none
 
         card.backgroundColor = Theme12.surface
@@ -88,8 +93,18 @@ final class DialogCell12: UITableViewCell {
 
     required init?(coder: NSCoder) { fatalError("不支持 Storyboard") }
 
+    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        super.setHighlighted(highlighted, animated: animated)
+        UIView.animate(withDuration: animated ? 0.12 : 0) {
+            self.card.backgroundColor = highlighted
+                ? Theme12.primary.withAlphaComponent(0.10)
+                : self.cardColor
+        }
+    }
+
     func configure(_ dialog: Dialog) {
-        card.backgroundColor = Theme12.surface.withAlphaComponent(HomeBackground12.shared.enabled ? 0.88 : 1)
+        cardColor = Theme12.surface.withAlphaComponent(HomeBackground12.shared.enabled ? 0.88 : 1)
+        card.backgroundColor = cardColor
         avatar.set(id: dialog.chatID, name: dialog.displayTitle,
                    avatar: dialog.avatar, size: 46)
         titleLabel.text = dialog.displayTitle
@@ -97,8 +112,8 @@ final class DialogCell12: UITableViewCell {
         timeLabel.text = Fmt12.listTime(dialog.activity)
         if dialog.unread > 0 && !dialog.isMuted {
             badge.isHidden = false
-            badge.text = UI12.badge(dialog.unread)
-            badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 18).isActive = true
+            // 前后留一个空格，两位数也不会顶到圆角边缘
+            badge.text = " \(UI12.badge(dialog.unread)) "
         } else {
             badge.isHidden = true
             badge.text = nil
@@ -164,7 +179,8 @@ final class Chats12ViewController: UIViewController, UITableViewDelegate, UITabl
     private func installBackground() {
         table.backgroundView = nil
         guard let image = HomeBackground12.shared.blurred ?? HomeBackground12.shared.image else {
-            table.backgroundColor = Theme12.surface
+            // 没有背景图时用浅灰蓝打底，白卡片才浮得起来；用白色会和卡片糊成一整片
+            table.backgroundColor = Theme12.bg
             return
         }
         table.backgroundColor = .clear

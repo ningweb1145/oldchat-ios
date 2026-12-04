@@ -98,27 +98,33 @@ final class HomeBackground12 {
         blurred = UIImage(contentsOfFile: Personal12.blurURL.path) ?? image
     }
 
-    /// 存像素，不存相册地址
-    @discardableResult
-    func save(_ picked: UIImage) -> Bool {
-        let img = picked.oc12Scaled(maxSide: 1800)
-        guard let data = img.jpegData(compressionQuality: 0.9) else { return false }
-        do {
-            try data.write(to: Personal12.homeURL, options: .atomic)
-        } catch {
-            return false
+    /// 存像素，不存相册地址。缩放、压 JPEG、做模糊图都在后台，老机器上不会卡住界面
+    func save(_ picked: UIImage, completion: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let img = picked.oc12Scaled(maxSide: 1800)
+            guard let data = img.jpegData(compressionQuality: 0.9) else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            do {
+                try data.write(to: Personal12.homeURL, options: .atomic)
+            } catch {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            let full = UIImage(data: data) ?? img
+            // 顺手做一张模糊图，列表滚动时不用实时模糊
+            let small = Personal12.blur(img, radius: 22)
+            if let small = small, let blurData = small.jpegData(compressionQuality: 0.82) {
+                try? blurData.write(to: Personal12.blurURL, options: .atomic)
+            }
+            DispatchQueue.main.async {
+                self.image = full
+                self.blurred = small ?? full
+                NotificationCenter.default.post(name: .oc12HomeBackgroundChanged, object: nil)
+                completion(true)
+            }
         }
-        image = UIImage(data: data) ?? img
-        // 顺手做一张模糊图，列表滚动时不用实时模糊
-        if let small = Personal12.blur(img, radius: 22),
-           let blurData = small.jpegData(compressionQuality: 0.82) {
-            try? blurData.write(to: Personal12.blurURL, options: .atomic)
-            blurred = small
-        } else {
-            blurred = image
-        }
-        NotificationCenter.default.post(name: .oc12HomeBackgroundChanged, object: nil)
-        return true
     }
 
     func clear() {

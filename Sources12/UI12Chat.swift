@@ -28,6 +28,9 @@ final class Chat12ViewController: UIViewController, UITableViewDelegate, UITable
     private var lastText = ""
     private var keyboardHeight: CGFloat = 0
     private var barBottom: NSLayoutConstraint!
+    /// 引用条展开时把输入栏整体顶上去，不压住输入框
+    private var quoteHeight: NSLayoutConstraint!
+    private var inputTop: NSLayoutConstraint!
     private var loadingOlder = false
 
     init(chatID: Int, title: String, isGroup: Bool) {
@@ -115,6 +118,8 @@ final class Chat12ViewController: UIViewController, UITableViewDelegate, UITable
         view.addSubview(bar)
 
         barBottom = bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        quoteHeight = quoteBar.heightAnchor.constraint(equalToConstant: 0)
+        inputTop = input.topAnchor.constraint(equalTo: quoteBar.bottomAnchor, constant: 0)
 
         NSLayoutConstraint.activate([
             table.topAnchor.constraint(equalTo: view.topAnchor),
@@ -129,7 +134,9 @@ final class Chat12ViewController: UIViewController, UITableViewDelegate, UITable
             quoteBar.topAnchor.constraint(equalTo: bar.topAnchor),
             quoteBar.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
             quoteBar.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
-            quoteBar.heightAnchor.constraint(equalToConstant: 30),
+            quoteHeight,
+
+            inputTop,
 
             quoteLabel.leadingAnchor.constraint(equalTo: quoteBar.leadingAnchor, constant: 8),
             quoteLabel.centerYAnchor.constraint(equalTo: quoteBar.centerYAnchor),
@@ -347,6 +354,7 @@ final class Chat12ViewController: UIViewController, UITableViewDelegate, UITable
     }
 
     private func storeQuoteBar() {
+        let showing = quote != nil
         if let quote = quote {
             quoteBar.isHidden = false
             quoteLabel.text = "引用 \(quote.name)：\(quote.text)"
@@ -354,6 +362,9 @@ final class Chat12ViewController: UIViewController, UITableViewDelegate, UITable
             quoteBar.isHidden = true
             quoteLabel.text = nil
         }
+        // 引用条展开时给它 30pt 并让输入框下移，否则会叠在一起
+        quoteHeight.constant = showing ? 30 : 0
+        inputTop.constant = showing ? 6 : 0
         view.layoutIfNeeded()
     }
 
