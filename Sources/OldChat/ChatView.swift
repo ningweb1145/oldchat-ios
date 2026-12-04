@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var packet: String?
     @State private var viewer: String?
     @State private var showAttach = false
+    @State private var showEmoji = false
     @State private var showCardPicker = false
     /// 输入「@」后弹出的成员选择器
     @State private var showMention = false
@@ -158,6 +159,9 @@ struct ChatView: View {
                 store.sendCard(card, to: chatID)
             }
             .environmentObject(store)
+        }
+        .sheet(isPresented: $showEmoji) {
+            EmojiBoard(chatID: chatID).environmentObject(store)
         }
         .sheet(item: $groupCard) { card in
             GroupCardSheet(card: card) { id, name in
@@ -529,6 +533,10 @@ struct ChatView: View {
         } else if let card = message.card {
             CardBubble(card: card, mine: message.mine)
                 .onTapGesture { openCard(card) }
+        } else if message.isSticker {
+            StickerBubble(chatID: message.chatID, mediaID: message.mediaID) { url in
+                viewer = url
+            }
         } else if message.isImage {
             MessageImage(chatID: message.chatID, mediaID: message.mediaID) { url in
                 viewer = url
@@ -679,6 +687,7 @@ struct ChatView: View {
         }
         .actionSheet(isPresented: $showAttach) {
             ActionSheet(title: Text("发送"), buttons: [
+                .default(Text("表情")) { showEmoji = true },
                 .default(Text("相册")) { showPhoto = true },
                 .default(Text("文件")) { showFile = true },
                 .default(Text("语音")) { showVoice = true },
@@ -1077,6 +1086,59 @@ struct MessageImage: View {
         guard url.isEmpty else { return }
         Task {
             // 走统一解析：签名地址失败会退到带 token 的直连下载
+            let link = await MediaResolver.shared.resolve(MediaRef.build(scope: chatID, mediaID: mediaID))
+            await MainActor.run {
+                url = link
+                failed = link.isEmpty
+            }
+        }
+    }
+}
+
+// MARK: - 表情贴纸
+
+/// 表情也是图片消息，但不套气泡、不裁圆角，按透明贴纸显示
+struct StickerBubble: View {
+    let chatID: Int
+    let mediaID: Int
+    var onTap: (String) -> Void
+
+    @Environment(\.m3) private var m
+    @State private var url = ""
+    @State private var failed = false
+
+    private let side: CGFloat = 118
+
+    var body: some View {
+        ZStack {
+            if url.isEmpty {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(m.surfaceHigh.opacity(0.5))
+                    .frame(width: side, height: side)
+                    .overlay(
+                        Group {
+                            if failed {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundColor(m.onSurfaceVariant)
+                            } else {
+                                ProgressView()
+                            }
+                        }
+                    )
+            } else {
+                WebImage(url: url, contentMode: .fit)
+                    .frame(width: side, height: side)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: url.isEmpty)
+        .onAppear(perform: load)
+        .onTapGesture { if !url.isEmpty { onTap(url) } }
+    }
+
+    private func load() {
+        guard url.isEmpty else { return }
+        Task {
             let link = await MediaResolver.shared.resolve(MediaRef.build(scope: chatID, mediaID: mediaID))
             await MainActor.run {
                 url = link

@@ -156,6 +156,12 @@ struct Message: Identifiable, Equatable {
 
     var id: String { "\(chatID):\(seq)" }
     var isImage: Bool { type == 2 && mediaID > 0 }
+    /// 表情贴纸：也是图片消息，body 里带 `{"emoji":1}`，按无气泡的小图渲染
+    var isSticker: Bool {
+        guard isImage else { return false }
+        if rich.firstInt("emoji") == 1 || rich.firstString("kind") == "emoji" { return true }
+        return StickerMarks.has(mediaID)
+    }
     var isVoice: Bool { type == 3 }
     var isSystem: Bool { type == 6 }
 

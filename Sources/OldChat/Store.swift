@@ -724,6 +724,24 @@ final class Store: ObservableObject {
         }
     }
 
+    func sendSticker(_ emoji: SavedEmoji, to chatID: Int, done: @escaping (String?) -> Void) {
+        Task {
+            do {
+                let data = try Data(contentsOf: emoji.fileURL)
+                let size = EmojiBook.shared.image(for: emoji)?.size ?? CGSize(width: 240, height: 240)
+                let m = try await Api.sendSticker(chatID: chatID, data: data, size: size)
+                if let m { StickerMarks.mark(m.mediaID) }
+                await MainActor.run {
+                    if let m { self.append(m) }
+                    self.bump(chatID: chatID, preview: "[表情]")
+                    done(nil)
+                }
+            } catch {
+                await MainActor.run { done(error.localizedDescription) }
+            }
+        }
+    }
+
     func sendFile(_ url: URL, to chatID: Int, done: @escaping (String?) -> Void) {
         Task {
             do {

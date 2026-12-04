@@ -87,7 +87,7 @@ struct MeView: View {
         switch route {
         case .edit: EditProfileView().environmentObject(store)
         case .security: SecurityView()
-        case .appearance: AppearanceView()
+        case .appearance: AppearanceView().environmentObject(store)
         case .moments: UserMomentsView(uid: Prefs.uid, name: "我的朋友圈")
         case .titles: TitlesView()
         case .scratch: ScratchView().environmentObject(store)
@@ -523,10 +523,15 @@ struct SecurityView: View {
 // MARK: - 外观
 
 struct AppearanceView: View {
+    @EnvironmentObject private var store: Store
     @Environment(\.presentationMode) private var presentation
     @Environment(\.m3) private var m
     @ObservedObject private var theme = ThemeStore.shared
+    @ObservedObject private var home = HomeBackground.shared
     @Environment(\.colorScheme) private var scheme
+
+    @State private var showBgPicker = false
+    @State private var confirmRemoveBg = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
 
@@ -596,6 +601,8 @@ struct AppearanceView: View {
                     .background(m.surfaceHigh)
                     .clipShape(Capsule())
 
+                    homeCard
+
                     VStack(alignment: .leading, spacing: 8) {
                         Text("预览").font(.system(size: 13, weight: .semibold)).foregroundColor(m.onSurfaceVariant)
                         HStack(spacing: 10) {
@@ -615,6 +622,122 @@ struct AppearanceView: View {
             .background(m.surface.ignoresSafeArea())
             .navigationBarTitle("外观", displayMode: .inline)
             .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
+            .sheet(isPresented: $showBgPicker) {
+                ImagePicker { image in
+                    guard let image else { return }
+                    if home.save(image) {
+                        store.show("主页背景已保存到本机")
+                    } else {
+                        store.show("保存失败，换一张试试")
+                    }
+                }
+            }
+            .alert(isPresented: $confirmRemoveBg) {
+                Alert(title: Text("移除主页背景？"),
+                      message: Text("只会删掉本机这份副本，相册里的原图不动。"),
+                      primaryButton: .destructive(Text("移除")) {
+                          home.clear()
+                          store.show("已恢复默认背景")
+                      },
+                      secondaryButton: .cancel(Text("取消")))
+            }
+        }
+    }
+
+    // MARK: 主页背景
+
+    private var homeCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("主页背景")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(m.onSurfaceVariant)
+                Spacer(minLength: 0)
+                if home.enabled {
+                    Label("已存本机", systemImage: "internaldrive")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(m.onSurfaceVariant)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                Group {
+                    if let img = home.image {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        ZStack {
+                            m.surfaceHigh
+                            VStack(spacing: 5) {
+                                Image(systemName: "photo.on.rectangle.angled")
+                                    .font(.system(size: 20, weight: .light))
+                                Text("未设置")
+                                    .font(.system(size: 10.5))
+                            }
+                            .foregroundColor(m.onSurfaceVariant)
+                        }
+                    }
+                }
+                .frame(width: 128, height: 82)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(m.outlineVariant.opacity(0.7), lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 9) {
+                    M3Button(title: home.enabled ? "更换图片" : "选择图片",
+                             icon: "photo", kind: .tonal) { showBgPicker = true }
+                    if home.enabled {
+                        Button {
+                            confirmRemoveBg = true
+                        } label: {
+                            Label("移除背景", systemImage: "trash")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(m.error)
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            if home.enabled {
+                VStack(spacing: 6) {
+                    sliderLine("模糊", text: "\(Int(home.blur.rounded()))",
+                               value: Binding(get: { home.blur }, set: { home.blur = $0 }),
+                               range: 0...24)
+                    sliderLine("压暗", text: "\(Int((home.scrim * 100).rounded()))%",
+                               value: Binding(get: { home.scrim }, set: { home.scrim = $0 }),
+                               range: 0...0.6)
+                }
+            }
+
+            Text("图片会裁切压缩后存进 App 自己的目录，不保存外部链接；删除相册原图也不影响显示。")
+                .font(.system(size: 10.5))
+                .foregroundColor(m.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .m3Card(m)
+    }
+
+    private func sliderLine(_ title: String, text: String,
+                            value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(spacing: 1) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(m.onSurface)
+                Spacer()
+                Text(text)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(m.onSurfaceVariant)
+            }
+            Slider(value: value, in: range)
+                .accentColor(m.primary)
         }
     }
 

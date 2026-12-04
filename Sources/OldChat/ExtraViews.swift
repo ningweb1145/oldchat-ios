@@ -148,7 +148,11 @@ struct EmojiPreviewSheet: View {
     let item: EmojiItem
     @Environment(\.presentationMode) private var presentation
     @Environment(\.m3) private var m
+    @ObservedObject private var book = EmojiBook.shared
     @State private var url = ""
+    @State private var saving = false
+    @State private var saved = false
+    @State private var err = ""
 
     var body: some View {
         NavigationView {
@@ -164,14 +168,21 @@ struct EmojiPreviewSheet: View {
                 if !item.name.isEmpty {
                     Text(item.name).font(.system(size: 15, weight: .medium)).foregroundColor(m.onSurface)
                 }
-                if !url.isEmpty {
-                    Button {
-                        UIPasteboard.general.string = url
-                    } label: {
-                        Label("复制图片地址", systemImage: "doc.on.doc")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(m.primary)
-                    }
+
+                M3Button(title: saved ? "已收藏" : (saving ? "保存中…" : "收藏到我的表情"),
+                         icon: saved ? "checkmark" : "bookmark",
+                         kind: saved ? .tonal : .filled,
+                         enabled: !saving && !saved) {
+                    save()
+                }
+                Text("图片会下载到本机，之后没网也能发")
+                    .font(.system(size: 11))
+                    .foregroundColor(m.onSurfaceVariant)
+                if !err.isEmpty {
+                    Text(err)
+                        .font(.system(size: 12))
+                        .foregroundColor(m.error)
+                        .multilineTextAlignment(.center)
                 }
                 Spacer()
             }
@@ -181,11 +192,34 @@ struct EmojiPreviewSheet: View {
             .navigationBarItems(trailing: Button("关闭") { presentation.wrappedValue.dismiss() })
         }
         .onAppear {
+            saved = book.isSaved(mediaID: item.mediaID, remote: item.url)
             if !item.url.isEmpty { url = item.url; return }
             guard item.mediaID > 0 else { return }
             Task {
                 let link = await MediaResolver.shared.resolve(MediaRef.build(scope: 0, mediaID: item.mediaID))
                 await MainActor.run { url = link }
+            }
+        }
+    }
+
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        Task {
+            do {
+                _ = try await book.addFromPlaza(item)
+                await MainActor.run {
+                    saving = false
+                    saved = true
+                    err = ""
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                }
+            } catch {
+                await MainActor.run {
+                    saving = false
+                    err = error.localizedDescription
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                }
             }
         }
     }

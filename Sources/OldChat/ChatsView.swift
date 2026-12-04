@@ -3,6 +3,7 @@ import SwiftUI
 struct ChatsView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.m3) private var m
+    @ObservedObject private var home = HomeBackground.shared
 
     @State private var query = ""
     /// 顶部“实时同步中”那个点的呼吸动画
@@ -24,6 +25,7 @@ struct ChatsView: View {
         NavigationView {
             ZStack(alignment: .bottomTrailing) {
                 m.surface.ignoresSafeArea()
+                homeLayer
 
                 VStack(spacing: 0) {
                     header
@@ -65,6 +67,39 @@ struct ChatsView: View {
             .sheet(isPresented: $showSearchUser) { UserSearchView().environmentObject(store) }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    /// 主页背景：铺满 + 模糊 + 上下深色渐变，保证标题和搜索框始终看得清
+    @ViewBuilder
+    private var homeLayer: some View {
+        if let img = home.image {
+            GeometryReader { geo in
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width * 1.14, height: geo.size.height * 1.14)
+                    .blur(radius: CGFloat(home.blur))
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .overlay(
+                        LinearGradient(
+                            gradient: Gradient(colors: [
+                                m.surface.opacity(min(0.94, home.scrim + 0.44)),
+                                m.surface.opacity(home.scrim),
+                                m.surface.opacity(min(0.96, home.scrim + 0.36)),
+                            ]),
+                            startPoint: .top, endPoint: .bottom)
+                    )
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    private var rowBackground: some View {
+        RoundedRectangle(cornerRadius: M3Shape.large, style: .continuous)
+            .fill(m.surfaceLow.opacity(home.enabled ? 0.88 : 1))
     }
 
     private var header: some View {
@@ -187,7 +222,7 @@ struct ChatsView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.62), value: dialog.unread)
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
-        .m3Card(m, radius: M3Shape.large)
+        .background(rowBackground)
     }
 }
 

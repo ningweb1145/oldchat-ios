@@ -210,6 +210,22 @@ extension Api {
         return try await sendRich(chatID: chatID, type: 2, body: "", mediaID: id)
     }
 
+    /// 发表情：还是图片消息，但 body 里带 `emoji` 标记，
+    /// 客户端认出来后按小尺寸贴纸渲染，不套气泡。
+    @discardableResult
+    static func sendSticker(chatID: Int, data: Data, size: CGSize,
+                            progress: ((Double) -> Void)? = nil) async throws -> Message? {
+        let isPNG = data.count > 8 && data[0] == 0x89 && data[1] == 0x50
+        let id = try await upload(data, mime: isPNG ? "image/png" : "image/jpeg",
+                                  filename: "emoji_\(Int(Date().timeIntervalSince1970)).\(isPNG ? "png" : "jpg")",
+                                  progress: progress)
+        let w = max(1, Int(size.width.rounded()))
+        let h = max(1, Int(size.height.rounded()))
+        let body = "{\"emoji\":1,\"w\":\(w),\"h\":\(h)}"
+        return try await sendRich(chatID: chatID, type: 2, body: body, mediaID: id,
+                                  extra: ["emoji": 1])
+    }
+
     /// 发文件：type=4，body 是文件名
     @discardableResult
     static func sendFile(chatID: Int, fileURL: URL,
