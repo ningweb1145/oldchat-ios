@@ -226,6 +226,37 @@ extension Api {
                                   extra: ["emoji": 1])
     }
 
+    /// 发动图：原样上传 GIF，不做 JPEG 转码，body 里留 gif 标记与尺寸
+    @discardableResult
+    static func sendGif(chatID: Int, data: Data, size: CGSize,
+                        progress: ((Double) -> Void)? = nil) async throws -> Message? {
+        let id = try await upload(data, mime: "image/gif",
+                                  filename: "gif_\(Int(Date().timeIntervalSince1970)).gif",
+                                  progress: progress)
+        let w = max(1, Int(size.width.rounded()))
+        let h = max(1, Int(size.height.rounded()))
+        let body = "{\"gif\":1,\"w\":\(w),\"h\":\(h)}"
+        return try await sendRich(chatID: chatID, type: 2, body: body, mediaID: id,
+                                  extra: ["gif": 1, "w": w, "h": h])
+    }
+
+    /// 发视频：type=4，body 是文件名，extra 里带 video 标记、尺寸与时长。
+    /// 这样别的客户端至少能当文件收下来，自己这边按视频气泡渲染。
+    @discardableResult
+    static func sendVideo(chatID: Int, fileURL: URL, size: CGSize, durationMS: Int,
+                          progress: ((Double) -> Void)? = nil) async throws -> Message? {
+        let data = try Data(contentsOf: fileURL)
+        var name = fileURL.lastPathComponent
+        if name.isEmpty { name = "video_\(Int(Date().timeIntervalSince1970)).mp4" }
+        if !name.lowercased().hasSuffix(".mp4") { name += ".mp4" }
+        let id = try await upload(data, mime: "video/mp4", filename: name, progress: progress)
+        let w = max(1, Int(size.width.rounded()))
+        let h = max(1, Int(size.height.rounded()))
+        return try await sendRich(chatID: chatID, type: 4, body: name, mediaID: id,
+                                  durationMS: max(0, durationMS),
+                                  extra: ["video": 1, "w": w, "h": h])
+    }
+
     /// 发文件：type=4，body 是文件名
     @discardableResult
     static func sendFile(chatID: Int, fileURL: URL,

@@ -165,6 +165,39 @@ struct Message: Identifiable, Equatable {
     var isVoice: Bool { type == 3 }
     var isSystem: Bool { type == 6 }
 
+    /// 视频：type=4，extra 里带时长，或文件名是 mp4/mov
+    var isVideo: Bool {
+        guard type == 4, mediaID > 0, !deleted else { return false }
+        if durationMS > 0 { return true }
+        let name = body.lowercased()
+        return name.hasSuffix(".mp4") || name.hasSuffix(".mov")
+            || name.hasSuffix(".m4v") || name.hasSuffix(".qt")
+    }
+
+    /// 视频文件名（兼容 body 是 JSON 的写法）
+    var videoName: String {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let name = obj.firstString("name", "filename", "file")
+            if !name.isEmpty { return name }
+        }
+        return trimmed
+    }
+
+    var videoSecondsText: String {
+        let total = max(0, durationMS / 1000)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// 动图：图片消息，body 里带 gif 标记，或文件名是 .gif
+    var isGif: Bool {
+        guard isImage, !isSticker else { return false }
+        if rich.firstInt("gif") == 1 || rich.firstString("kind") == "gif" { return true }
+        let lower = body.lowercased()
+        return lower.contains(".gif") || lower.contains("\"gif\"")
+    }
+
     var voiceSeconds: Int { max(1, durationMS / 1000) }
 
     var isRedPacket: Bool { type == 5 && !deleted }
@@ -301,9 +334,9 @@ struct Message: Identifiable, Equatable {
         if deleted { return "[消息已撤回]" }
         if let f = forward { return f.previewLine }
         switch type {
-        case 2: return "[图片]"
+        case 2: return isGif ? "[动图]" : "[图片]"
         case 3: return voiceText.isEmpty ? "[语音]" : "[语音] \(voiceText)"
-        case 4: return "[文件] \(body)"
+        case 4: return isVideo ? "[视频]" : "[文件] \(body)"
         case 5: return "[红包]"
         case 6: return displayText
         case 7: return card.map { "[名片] \($0.name)" } ?? "[名片]"

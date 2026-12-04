@@ -724,6 +724,57 @@ final class Store: ObservableObject {
         }
     }
 
+    func sendGif(_ data: Data, size: CGSize, to chatID: Int, done: @escaping (String?) -> Void) {
+        Task {
+            do {
+                let m = try await Api.sendGif(chatID: chatID, data: data, size: size)
+                await MainActor.run {
+                    if let m { self.append(m) }
+                    self.bump(chatID: chatID, preview: "[动图]")
+                    done(nil)
+                }
+            } catch {
+                await MainActor.run { done(error.localizedDescription) }
+            }
+        }
+    }
+
+    func sendVideo(_ url: URL, size: CGSize, duration: Double, to chatID: Int,
+                   done: @escaping (String?) -> Void) {
+        Task {
+            // 先压到 720p：原视频动辄几十上百兆，直接传又慢又占空间
+            let compressed = await VideoTool.export(url: url)
+            let target = compressed ?? url
+            let info: (size: CGSize, duration: Double) = compressed != nil
+                ? VideoTool.info(url: target)
+                : (size: size, duration: duration)
+            let ms = Int((info.1 * 1000).rounded())
+            do {
+                let m = try await Api.sendVideo(chatID: chatID, fileURL: target,
+                                                size: info.0, durationMS: ms)
+                await MainActor.run {
+                    if let m {
+                        VideoMetaStore.shared.put(mediaID: m.mediaID, size: info.0, durationMS: ms)
+                        if let thumb = VideoTool.thumbnail(url: target) {
+                            VideoThumbStore.shared.put(thumb, chatID: chatID, mediaID: m.mediaID)
+                        }
+                        self.append(m)
+                    }
+                    self.bump(chatID: chatID, preview: "[视频]")
+                    if let compressed { try? FileManager.default.removeItem(at: compressed) }
+                    try? FileManager.default.removeItem(at: url)
+                    done(nil)
+                }
+            } catch {
+                await MainActor.run {
+                    if let compressed { try? FileManager.default.removeItem(at: compressed) }
+                    try? FileManager.default.removeItem(at: url)
+                    done(error.localizedDescription)
+                }
+            }
+        }
+    }
+
     func sendSticker(_ emoji: SavedEmoji, to chatID: Int, done: @escaping (String?) -> Void) {
         Task {
             do {

@@ -35,6 +35,78 @@ struct ImagePicker: UIViewControllerRepresentable {
     }
 }
 
+// MARK: - 相册 / 视频（聊天发送）
+
+/// 选出来的东西：普通图、GIF 原文件、视频（已拷到临时目录）
+enum PickedMedia {
+    case image(UIImage)
+    case gif(Data, CGSize)
+    case video(URL, CGSize, Double)
+}
+
+/// 聊天用选择器：能选图、能选视频，GIF 保留原始数据不转码
+struct MediaPicker: UIViewControllerRepresentable {
+    enum Mode { case image, video, all }
+
+    var mode: Mode = .all
+    var onPick: (PickedMedia?) -> Void
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .photoLibrary
+        switch mode {
+        case .image: picker.mediaTypes = ["public.image"]
+        case .video: picker.mediaTypes = ["public.movie"]
+        case .all:   picker.mediaTypes = ["public.image", "public.movie"]
+        }
+        picker.videoMaximumDuration = 3 * 60
+        picker.videoQuality = .typeHigh
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: MediaPicker
+        init(_ parent: MediaPicker) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            // 视频：先拷到自己的临时目录，picker 的地址在 dismiss 后就不保证有效了
+            if let url = info[.mediaURL] as? URL {
+                let temp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("oc_pick_\(Int(Date().timeIntervalSince1970)).\(url.pathExtension.isEmpty ? "mov" : url.pathExtension)")
+                try? FileManager.default.removeItem(at: temp)
+                let ok = (try? FileManager.default.copyItem(at: url, to: temp)) != nil
+                let target = ok ? temp : url
+                let info = VideoTool.info(url: target)
+                picker.dismiss(animated: true) {
+                    self.parent.onPick(.video(target, info.size, info.duration))
+                }
+                return
+            }
+
+            // GIF：拿原始文件，解开后按动画帧交给发送端
+            if let imageURL = info[.imageURL] as? URL, Gif.isGIF(fileURL: imageURL),
+               let data = try? Data(contentsOf: imageURL) {
+                let size = Gif.decode(data)?.size ?? CGSize(width: 240, height: 240)
+                picker.dismiss(animated: true) { self.parent.onPick(.gif(data, size)) }
+                return
+            }
+
+            let image = info[.originalImage] as? UIImage
+            picker.dismiss(animated: true) { self.parent.onPick(image.map { .image($0) }) }
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            picker.dismiss(animated: true) { self.parent.onPick(nil) }
+        }
+    }
+}
+
 // MARK: - 相册（多张，朋友圈）
 
 struct MultiImagePicker: UIViewControllerRepresentable {

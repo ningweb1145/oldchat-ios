@@ -872,8 +872,10 @@ final class ImageCache {
               scheme == "http" || scheme == "https" else { return nil }
         var req = URLRequest(url: u)
         req.timeoutInterval = 20
-        guard let (data, _) = try? await URLSession.shared.ocData(req),
-              let image = UIImage(data: data) else { return nil }
+        guard let (data, _) = try? await URLSession.shared.ocData(req) else { return nil }
+        // 动图要解成全帧，否则聊天里只看到第一帧
+        let image = Gif.isGIF(data) ? (Gif.decode(data) ?? UIImage(data: data)) : UIImage(data: data)
+        guard let image else { return nil }
         store(image, for: url)
         store(image, for: real)
         return image

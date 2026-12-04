@@ -2,6 +2,12 @@ import SwiftUI
 import AVFoundation
 import UIKit
 
+/// 全屏查看的目标：图和视频共用一个 cover
+struct OpenMedia: Identifiable {
+    let id: String
+    var video: Bool = false
+}
+
 struct ChatView: View {
     let chatID: Int
     let title: String
@@ -21,10 +27,11 @@ struct ChatView: View {
     @State private var showFiles = false
     @State private var forwarding: Message?
     @State private var packet: String?
-    @State private var viewer: String?
     @State private var showAttach = false
     @State private var showEmoji = false
     @State private var showCardPicker = false
+    /// 单独选视频
+    @State private var showVideoPicker = false
     /// 输入「@」后弹出的成员选择器
     @State private var showMention = false
     /// 本条草稿里 @ 了谁（uid 有序），发送时作为 mentions 传给服务端
@@ -39,6 +46,8 @@ struct ChatView: View {
     @State private var groupCard: CardInfo?
     /// 从群名片进群后要 push 的新会话
     @State private var pushChat: ChatRef?
+    /// 全屏看图 / 看视频：同一个 cover，避免两个 fullScreenCover 互相顶掉
+    @State private var mediaOpen: OpenMedia?
     /// 正在引用的消息（输入框上方的草稿条）
     @State private var quoteDraft: QuoteInfo?
     /// 是否跟随最新消息：用户上滑看历史时置 false，滑回底部自动恢复
@@ -92,12 +101,13 @@ struct ChatView: View {
             keyboardUp = false
         }
         .sheet(isPresented: $showPhoto) {
-            ImagePicker { image in
-                if let image {
-                    store.sendImage(image, to: chatID) { err in
-                        if let err { store.show(err) }
-                    }
-                }
+            MediaPicker(mode: .all) { picked in
+                send(picked)
+            }
+        }
+        .sheet(isPresented: $showVideoPicker) {
+            MediaPicker(mode: .video) { picked in
+                send(picked)
             }
         }
         .sheet(isPresented: $showFile) {
@@ -140,9 +150,12 @@ struct ChatView: View {
                              set: { packet = $0?.id })) { ref in
             RedPacketSheet(packetID: ref.id) { store.loadHistory(chatID: chatID) }
         }
-        .fullScreenCover(item: Binding(get: { viewer.map { URLRef(id: $0) } },
-                                       set: { viewer = $0?.id })) { ref in
-            ImageViewer(url: ref.id)
+        .fullScreenCover(item: Binding(get: { mediaOpen }, set: { mediaOpen = $0 })) { item in
+            if item.video {
+                VideoPlayerScreen(url: item.id)
+            } else {
+                ImageViewer(url: item.id)
+            }
         }
         .sheet(item: $profileTarget) { target in
             UserProfileSheet(uid: target.uid, name: target.name, avatar: target.avatar)
@@ -189,6 +202,35 @@ struct ChatView: View {
                 }
             }
         )
+        .coordinateSpace(name: "chatRoot")
+        .overlayPreferenceValue(AttachAnchorKey.self) { anchor in
+            attachLayer(anchor)
+        }
+    }
+
+    /// 加号菜单：半透明遮罩 + 一张贴着加号上沿的连体小卡片
+    @ViewBuilder
+    private func attachLayer(_ anchor: CGRect) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                if showAttach {
+                    Color.black.opacity(0.14)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            showAttach = false
+                        }
+
+                    let menuHeight: CGFloat = 44 * 7 + 3
+                    let x = min(max(anchor.minX, 10), max(geo.size.width - 188, 10))
+                    let y = max(anchor.minY - menuHeight - 8, 12)
+                    AttachMenu(items: attachItems) { showAttach = false }
+                        .offset(x: x, y: y)
+                        .transition(.scale(scale: 0.88, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: showAttach)
+        }
     }
 
     /// 消息滚动区（列表 + 贴底逻辑 + 回到底部按钮）
@@ -535,11 +577,20 @@ struct ChatView: View {
                 .onTapGesture { openCard(card) }
         } else if message.isSticker {
             StickerBubble(chatID: message.chatID, mediaID: message.mediaID) { url in
-                viewer = url
+                mediaOpen = OpenMedia(id: url)
+            }
+        } else if message.isVideo {
+            VideoBubble(chatID: message.chatID, mediaID: message.mediaID,
+                        seconds: message.videoSecondsText, mine: message.mine) { link in
+                mediaOpen = OpenMedia(id: link, video: true)
+            }
+        } else if message.isGif {
+            GifBubble(chatID: message.chatID, mediaID: message.mediaID) { url in
+                mediaOpen = OpenMedia(id: url)
             }
         } else if message.isImage {
             MessageImage(chatID: message.chatID, mediaID: message.mediaID) { url in
-                viewer = url
+                mediaOpen = OpenMedia(id: url)
             }
         } else if message.isVoice {
             VoiceBubble(chatID: message.chatID, mediaID: message.mediaID,
@@ -637,6 +688,12 @@ struct ChatView: View {
                     .clipShape(Circle())
             }
             .buttonStyle(PressStyle())
+            .background(
+                GeometryReader { g in
+                    Color.clear.preference(key: AttachAnchorKey.self,
+                                           value: g.frame(in: .named("chatRoot")))
+                }
+            )
 
             TextField("发消息…", text: $text, onCommit: send)
                 .font(.system(size: 15))
@@ -685,23 +742,44 @@ struct ChatView: View {
             .animation(.spring(response: 0.34, dampingFraction: 0.62), value: canSend)
             .animation(.spring(response: 0.26, dampingFraction: 0.55), value: sendPulse)
         }
-        .actionSheet(isPresented: $showAttach) {
-            ActionSheet(title: Text("发送"), buttons: [
-                .default(Text("表情")) { showEmoji = true },
-                .default(Text("相册")) { showPhoto = true },
-                .default(Text("文件")) { showFile = true },
-                .default(Text("语音")) { showVoice = true },
-                .default(Text("红包")) { showRed = true },
-                .default(Text("名片")) { showCardPicker = true },
-                .cancel(Text("取消")),
-            ])
-        }
             .padding(.horizontal, 12)
             .padding(.top, 8)
             .padding(.bottom, 10)
         }
         .background(m.surface)
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: quoteDraft)
+    }
+
+    /// 附件菜单的条目：顺序和图标都照旧版，只是收进一张连体卡片里
+    private var attachItems: [AttachItem] {
+        [
+            AttachItem(title: "表情", symbol: "face.smiling") { showEmoji = true },
+            AttachItem(title: "相册", symbol: "photo") { showPhoto = true },
+            AttachItem(title: "视频", symbol: "video") { showVideoPicker = true },
+            AttachItem(title: "文件", symbol: "doc") { showFile = true },
+            AttachItem(title: "语音", symbol: "mic") { showVoice = true },
+            AttachItem(title: "红包", symbol: "yensign.circle") { showRed = true },
+            AttachItem(title: "名片", symbol: "person.crop.rectangle") { showCardPicker = true },
+        ]
+    }
+
+    /// 相册 / 视频选择器的统一出口：图、动图、视频各走各的
+    private func send(_ picked: PickedMedia?) {
+        guard let picked else { return }
+        switch picked {
+        case .image(let image):
+            store.sendImage(image, to: chatID) { err in
+                if let err { store.show(err) }
+            }
+        case .gif(let data, let size):
+            store.sendGif(data, size: size, to: chatID) { err in
+                if let err { store.show(err) }
+            }
+        case .video(let url, let size, let duration):
+            store.sendVideo(url, size: size, duration: duration, to: chatID) { err in
+                if let err { store.show(err) }
+            }
+        }
     }
 
     private var canSend: Bool {
@@ -1091,6 +1169,138 @@ struct MessageImage: View {
                 url = link
                 failed = link.isEmpty
             }
+        }
+    }
+}
+
+// MARK: - 视频气泡
+
+/// 首帧 + 播放键 + 时长。点一下先去换签名地址，再交给全屏播放器
+struct VideoBubble: View {
+    let chatID: Int
+    let mediaID: Int
+    let seconds: String
+    let mine: Bool
+    var onPlay: (String) -> Void
+
+    @Environment(\.m3) private var m
+    @State private var thumb: UIImage?
+    @State private var loading = false
+
+    private var ratio: CGFloat {
+        if let size = VideoMetaStore.shared.size(mediaID: mediaID), size.width > 0, size.height > 0 {
+            return min(max(size.height / size.width, 0.6), 1.5)
+        }
+        return 0.72
+    }
+
+    var body: some View {
+        ZStack {
+            if let thumb {
+                Image(uiImage: thumb)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle().fill(m.surfaceHigh)
+                    .overlay(
+                        Image(systemName: "video")
+                            .font(.system(size: 22))
+                            .foregroundColor(m.onSurfaceVariant.opacity(0.55))
+                    )
+            }
+
+            Color.black.opacity(0.16)
+
+            Image(systemName: "play.fill")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundColor(.white)
+                .frame(width: 46, height: 46)
+                .background(Color.black.opacity(0.38))
+                .clipShape(Circle())
+
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    Text(seconds)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Color.black.opacity(0.46))
+                        .clipShape(Capsule())
+                }
+            }
+            .padding(8)
+
+            if loading {
+                Color.black.opacity(0.28)
+                ProgressView().progressViewStyle(CircularProgressViewStyle(tint: .white))
+            }
+        }
+        .frame(width: 196, height: 196 * ratio)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture(perform: play)
+        .onAppear(perform: loadThumb)
+    }
+
+    private func loadThumb() {
+        guard thumb == nil else { return }
+        VideoThumbStore.shared.thumb(chatID: chatID, mediaID: mediaID) { image in
+            if let image { self.thumb = image }
+        }
+    }
+
+    private func play() {
+        guard !loading else { return }
+        loading = true
+        Task {
+            let link = await MediaResolver.shared.resolve(MediaRef.build(scope: chatID, mediaID: mediaID))
+            await MainActor.run {
+                loading = false
+                if link.isEmpty {
+                    return
+                }
+                onPlay(link)
+            }
+        }
+    }
+}
+
+// MARK: - 动图气泡
+
+/// GIF 不套气泡，透明底直接铺开，点开可以全屏看
+struct GifBubble: View {
+    let chatID: Int
+    let mediaID: Int
+    var onTap: (String) -> Void
+
+    @Environment(\.m3) private var m
+    @State private var link = ""
+
+    var body: some View {
+        ZStack {
+            if link.isEmpty {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(m.surfaceHigh)
+                    .frame(width: 150, height: 150)
+                    .overlay(ProgressView())
+            } else {
+                GifImage(url: link)
+                    .frame(width: 168, height: 168)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onAppear(perform: load)
+        .onTapGesture { if !link.isEmpty { onTap(link) } }
+    }
+
+    private func load() {
+        guard link.isEmpty else { return }
+        Task {
+            let real = await MediaResolver.shared.resolve(MediaRef.build(scope: chatID, mediaID: mediaID))
+            await MainActor.run { link = real }
         }
     }
 }
