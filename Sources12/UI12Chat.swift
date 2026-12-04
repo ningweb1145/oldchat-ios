@@ -403,9 +403,17 @@ final class Chat12ViewController: UIViewController, UITableViewDelegate, UITable
     @objc private func attachTapped() {
         view.endEditing(true)
         UI12.actionSheet("发送", on: self, items: [
+            ("表情", .default, { self.showEmojiBoard() }),
             ("图片", .default, { self.pickImage() }),
             ("名片", .default, { self.pickCard() }),
         ])
+    }
+
+    private func showEmojiBoard() {
+        let board = EmojiBoard12ViewController(chatID: chatID)
+        let nav = UINavigationController(rootViewController: board)
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true, completion: nil)
     }
 
     private func pickImage() {

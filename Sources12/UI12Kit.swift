@@ -304,6 +304,8 @@ final class ChatCell12: UITableViewCell {
     private var avatarWidth: NSLayoutConstraint!
     private var bubbleLeading: NSLayoutConstraint!
     private var bubbleTrailing: NSLayoutConstraint!
+    private var pictureWidth: NSLayoutConstraint!
+    private var pictureHeight: NSLayoutConstraint!
 
     var onTapImage: ((Message) -> Void)?
     var onLongPress: ((Message) -> Void)?
@@ -363,6 +365,8 @@ final class ChatCell12: UITableViewCell {
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(timeLabel)
 
+        pictureWidth = picture.widthAnchor.constraint(equalToConstant: 168)
+        pictureHeight = picture.heightAnchor.constraint(equalToConstant: 168)
         bubbleLeading = bubble.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 8)
         bubbleTrailing = bubble.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
         NSLayoutConstraint.activate([
@@ -388,8 +392,8 @@ final class ChatCell12: UITableViewCell {
             picture.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -4),
             picture.topAnchor.constraint(equalTo: bodyLabel.bottomAnchor, constant: 4),
             picture.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -4),
-            picture.widthAnchor.constraint(equalToConstant: 168),
-            picture.heightAnchor.constraint(equalToConstant: 168),
+            pictureWidth,
+            pictureHeight,
 
             nameLabel.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 2),
             nameLabel.bottomAnchor.constraint(equalTo: bubble.topAnchor, constant: -2),
@@ -418,6 +422,7 @@ final class ChatCell12: UITableViewCell {
         let mine = message.mine
         let hasText = !message.displayText.isEmpty
         let isImage = message.isImage
+        let isSticker = message.isSticker
 
         nameLabel.isHidden = !showName || mine
         nameLabel.text = "  \(message.senderName)"
@@ -432,7 +437,8 @@ final class ChatCell12: UITableViewCell {
         if mine {
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 60).isActive = true
         }
-        bubble.backgroundColor = mine ? Theme12.bubbleOut : Theme12.bubbleIn
+        bubble.backgroundColor = isSticker ? .clear : (mine ? Theme12.bubbleOut : Theme12.bubbleIn)
+        bubble.layer.cornerRadius = isSticker ? 0 : 14
 
         if let quote = message.quoted {
             quoteLabel.isHidden = false
@@ -467,6 +473,10 @@ final class ChatCell12: UITableViewCell {
         bodyLabel.font = message.isSystem ? UIFont.systemFont(ofSize: 12.5) : UIFont.systemFont(ofSize: 15)
 
         picture.isHidden = !isImage
+        picture.layer.cornerRadius = isSticker ? 0 : 10
+        picture.contentMode = isSticker ? .scaleAspectFit : .scaleAspectFill
+        pictureWidth.constant = isSticker ? 128 : 168
+        pictureHeight.constant = isSticker ? 128 : 168
         if isImage {
             picture.image = nil
             let mediaID = message.mediaID

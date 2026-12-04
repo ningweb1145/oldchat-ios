@@ -9,6 +9,7 @@ final class DialogCell12: UITableViewCell {
 
     static let reuseID = "DialogCell12"
 
+    private let card = UIView()
     let avatar = AvatarView12()
     let titleLabel = UILabel()
     let previewLabel = UILabel()
@@ -17,8 +18,15 @@ final class DialogCell12: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = Theme12.surface
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
         accessoryType = .none
+
+        card.backgroundColor = Theme12.surface
+        card.layer.cornerRadius = 14
+        card.translatesAutoresizingMaskIntoConstraints = false
+        contentView.insertSubview(card, at: 0)
 
         avatar.translatesAutoresizingMaskIntoConstraints = false
 
@@ -50,7 +58,12 @@ final class DialogCell12: UITableViewCell {
         contentView.addSubview(badge)
 
         NSLayoutConstraint.activate([
-            avatar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
+            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -3),
+
+            avatar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             avatar.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             avatar.widthAnchor.constraint(equalToConstant: 46),
             avatar.heightAnchor.constraint(equalToConstant: 46),
@@ -59,14 +72,14 @@ final class DialogCell12: UITableViewCell {
             titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
             titleLabel.trailingAnchor.constraint(equalTo: timeLabel.leadingAnchor, constant: -8),
 
-            timeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            timeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
             timeLabel.topAnchor.constraint(equalTo: titleLabel.topAnchor),
 
             previewLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             previewLabel.trailingAnchor.constraint(equalTo: badge.leadingAnchor, constant: -8),
             previewLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 5),
 
-            badge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            badge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
             badge.centerYAnchor.constraint(equalTo: previewLabel.centerYAnchor),
             badge.heightAnchor.constraint(equalToConstant: 18),
             badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
@@ -76,6 +89,7 @@ final class DialogCell12: UITableViewCell {
     required init?(coder: NSCoder) { fatalError("不支持 Storyboard") }
 
     func configure(_ dialog: Dialog) {
+        card.backgroundColor = Theme12.surface.withAlphaComponent(HomeBackground12.shared.enabled ? 0.88 : 1)
         avatar.set(id: dialog.chatID, name: dialog.displayTitle,
                    avatar: dialog.avatar, size: 46)
         titleLabel.text = dialog.displayTitle
@@ -103,10 +117,10 @@ final class Chats12ViewController: UIViewController, UITableViewDelegate, UITabl
         title = "消息"
         view.backgroundColor = Theme12.bg
 
-        table.backgroundColor = Theme12.surface
         table.tableFooterView = UIView()
         table.rowHeight = 70
-        table.separatorInset = UIEdgeInsets(top: 0, left: 72, bottom: 0, right: 0)
+        table.separatorStyle = .none
+        table.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 8, right: 0)
         table.dataSource = self
         table.delegate = self
         table.register(DialogCell12.self, forCellReuseIdentifier: DialogCell12.reuseID)
@@ -127,14 +141,67 @@ final class Chats12ViewController: UIViewController, UITableViewDelegate, UITabl
 
         NotificationCenter.default.addObserver(self, selector: #selector(storeChanged),
                                                name: .oc12StoreChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(homeChanged),
+                                               name: .oc12HomeBackgroundChanged, object: nil)
         rows = Store12.shared.dialogs
+        installBackground()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         rows = Store12.shared.dialogs
+        installBackground()
         table.reloadData()
         if rows.isEmpty { pullRefresh() }
+    }
+
+    @objc private func homeChanged() {
+        installBackground()
+        table.reloadData()
+    }
+
+    /// 主页背景：图片铺满 + 系统模糊 + 一层底色，卡片用 88% 白，文字始终清楚
+    private func installBackground() {
+        table.backgroundView = nil
+        guard let image = HomeBackground12.shared.image else {
+            table.backgroundColor = Theme12.surface
+            return
+        }
+        table.backgroundColor = .clear
+
+        let box = UIView()
+        box.backgroundColor = Theme12.bg
+
+        let picture = UIImageView(image: image)
+        picture.contentMode = .scaleAspectFill
+        picture.clipsToBounds = true
+        picture.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(picture)
+
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(blur)
+
+        let dim = UIView()
+        dim.backgroundColor = Theme12.bg.withAlphaComponent(HomeBackground12.shared.dim)
+        dim.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(dim)
+
+        NSLayoutConstraint.activate([
+            picture.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            picture.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            picture.topAnchor.constraint(equalTo: box.topAnchor),
+            picture.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            blur.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            blur.topAnchor.constraint(equalTo: box.topAnchor),
+            blur.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            dim.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            dim.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            dim.topAnchor.constraint(equalTo: box.topAnchor),
+            dim.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        table.backgroundView = box
     }
 
     @objc private func storeChanged() {

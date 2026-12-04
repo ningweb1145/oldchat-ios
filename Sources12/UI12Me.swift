@@ -212,6 +212,11 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
         refreshCache()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        table.reloadData()
+    }
+
     private func refreshCache() {
         DispatchQueue.global(qos: .utility).async {
             let list = Cache12.snapshot()
@@ -222,19 +227,21 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
         }
     }
 
-    func numberOfSections(in tableView: UITableView) -> Int { 4 }
+    func numberOfSections(in tableView: UITableView) -> Int { 5 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if section == 0 { return 4 }
         if section == 1 { return 2 }
-        if section == 2 { return 2 + slices.count }
+        if section == 2 { return 1 }
+        if section == 3 { return 2 + slices.count }
         return 1
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         if section == 0 { return "账号" }
         if section == 1 { return "服务器" }
-        if section == 2 { return "存储与缓存" }
+        if section == 2 { return "外观" }
+        if section == 3 { return "存储与缓存" }
         return nil
     }
 
@@ -271,6 +278,10 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
                 cell.detailTextLabel?.text = ""
             }
         } else if indexPath.section == 2 {
+            cell.textLabel?.text = "主页背景"
+            cell.detailTextLabel?.text = HomeBackground12.shared.enabled ? "已设置" : "未设置"
+            cell.accessoryType = .disclosureIndicator
+        } else if indexPath.section == 3 {
             if indexPath.row < slices.count {
                 let slice = slices[indexPath.row]
                 cell.textLabel?.text = slice.title
@@ -331,6 +342,10 @@ final class Settings12ViewController: UIViewController, UITableViewDelegate, UIT
                 }
             }
         } else if indexPath.section == 2 {
+            let panel = HomeBackground12ViewController()
+            panel.hidesBottomBarWhenPushed = true
+            navigationController?.pushViewController(panel, animated: true)
+        } else if indexPath.section == 3 {
             guard indexPath.row == slices.count + 1, !clearing else { return }
             let total = Fmt12.bytes(slices.reduce(0) { $0 + $1.bytes })
             UI12.confirm("清理缓存", "当前占用 \(total)，聊天记录清掉后会重新联网拉取", destructive: "清理", on: self) {

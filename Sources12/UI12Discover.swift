@@ -972,10 +972,45 @@ final class EmojiPlaza12ViewController: UIViewController, UITableViewDelegate, U
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let item = items[indexPath.row]
+        let saved = EmojiBook12.shared.isSaved(mediaID: item.mediaID, remote: item.url)
+        UI12.actionSheet(item.name.isEmpty ? "表情" : item.name, on: self, items: [
+            ("看大图", .default, { self.showPreview(item) }),
+            (saved ? "已收藏" : "收藏到我的表情", .default, {
+                guard !saved else {
+                    UI12.toast("已经在「我的表情」里了", on: self.view)
+                    return
+                }
+                self.favorite(item)
+            }),
+        ])
+    }
+
+    private func showPreview(_ item: EmojiItem) {
         let ref = item.url.isEmpty ? String(item.mediaID) : item.url
         let box = PhotoPreview12ViewController()
         box.ref = ref
         present(box, animated: true, completion: nil)
+    }
+
+    /// 收藏＝现在就把图存到本机，不保存链接
+    private func favorite(_ item: EmojiItem) {
+        UI12.toast("正在保存…", on: view)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image = EmojiBook12.shared.fetchPlazaImage(item)
+            DispatchQueue.main.async {
+                guard let image = image else {
+                    UI12.toast("图片下载失败，检查网络", on: self.view)
+                    return
+                }
+                if EmojiBook12.shared.add(image: image, name: item.name,
+                                           mediaID: item.mediaID, remote: item.url,
+                                           fromPlaza: true) == nil {
+                    UI12.toast("保存到本机失败", on: self.view)
+                } else {
+                    UI12.toast("已收藏，聊天时在「表情 → 我的」里发送", on: self.view)
+                }
+            }
+        }
     }
 
     @objc private func upload() {

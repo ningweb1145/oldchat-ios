@@ -379,6 +379,25 @@ final class Store12 {
     }
 
     #endif
+    func sendSticker(_ emoji: SavedEmoji12, chatID: Int, completion: ((String?) -> Void)? = nil) {
+        work { [weak self] in
+            do {
+                let data = try Data(contentsOf: emoji.fileURL)
+                let size = EmojiBook12.shared.image(for: emoji)?.size ?? CGSize(width: 240, height: 240)
+                if let message = try Api.sendSticker(chatID: chatID, data: data, size: size) {
+                    StickerMarks12.mark(message.mediaID)
+                    self?.append(message, chatID: chatID)
+                } else {
+                    self?.fetchNewer(chatID: chatID)
+                }
+                self?.reloadDialogs()
+                self?.main { completion?(nil) }
+            } catch {
+                self?.main { completion?(error.localizedDescription) }
+            }
+        }
+    }
+
     func sendCard(_ card: CardInfo, chatID: Int, completion: ((String?) -> Void)? = nil) {
         var inner: [String: Any] = ["kind": card.kind, "id": String(card.id)]
         if !card.name.isEmpty { inner["name"] = card.name }
