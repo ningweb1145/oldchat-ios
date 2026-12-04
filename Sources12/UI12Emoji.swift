@@ -363,7 +363,7 @@ final class EmojiBoard12ViewController: UIViewController, UICollectionViewDelega
                 } else {
                     UI12.toast("已收藏，可在「我的」里发送", on: self.view)
                     self.refreshEmpty()
-                    if self.tab == 0 { self.collection.reloadData() }
+                    if self.segmentTab == 0 { self.collection.reloadData() }
                 }
             }
         }
