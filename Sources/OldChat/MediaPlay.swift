@@ -286,7 +286,9 @@ final class VideoThumbStore {
         cache.setObject(image, forKey: key(chatID, mediaID) as NSString)
     }
 
-    func thumb(chatID: Int, mediaID: Int, completion: @escaping (UIImage?) -> Void) {
+    /// 优先用发送方传的首帧缩略图（官方客户端都带），没有再自己从视频里抽
+    func thumb(chatID: Int, mediaID: Int, thumbMediaID: Int = 0,
+               completion: @escaping (UIImage?) -> Void) {
         let k = key(chatID, mediaID)
         if let hit = cache.object(forKey: k as NSString) { completion(hit); return }
         lock.lock()
@@ -295,11 +297,21 @@ final class VideoThumbStore {
         lock.unlock()
 
         Task.detached(priority: .utility) {
-            let ref = MediaRef.build(scope: chatID, mediaID: mediaID)
-            let link = await MediaResolver.shared.resolve(ref)
             var image: UIImage?
-            if !link.isEmpty, let url = URL(string: link) {
-                image = VideoTool.thumbnail(url: url)
+            if thumbMediaID > 0 {
+                let ref = MediaRef.build(scope: chatID, mediaID: thumbMediaID)
+                let link = await MediaResolver.shared.resolve(ref)
+                if !link.isEmpty, let url = URL(string: link),
+                   let pair = try? await URLSession.shared.ocData(URLRequest(url: url)) {
+                    image = UIImage(data: pair.0)
+                }
+            }
+            if image == nil {
+                let ref = MediaRef.build(scope: chatID, mediaID: mediaID)
+                let link = await MediaResolver.shared.resolve(ref)
+                if !link.isEmpty, let url = URL(string: link) {
+                    image = VideoTool.thumbnail(url: url)
+                }
             }
             if let image { self.cache.setObject(image, forKey: k as NSString) }
             self.lock.lock(); self.inflight.remove(k); self.lock.unlock()

@@ -240,8 +240,9 @@ extension Api {
                                   extra: ["gif": 1, "w": w, "h": h])
     }
 
-    /// 发视频：type=4，body 是文件名，extra 里带 video 标记、尺寸与时长。
-    /// 这样别的客户端至少能当文件收下来，自己这边按视频气泡渲染。
+    /// 发视频：官方客户端用 type=9，body 是
+    /// `{"text":"[视频] 文件名","video":{media_id,thumb_media_id,duration_ms,width,height,size,file_name,mime}}`。
+    /// 2.3.6 及以前发的是 type=4 资源，别的客户端一律当文件渲染（气泡里只写 “orig · 点击下载并打开”）。
     @discardableResult
     static func sendVideo(chatID: Int, fileURL: URL, size: CGSize, durationMS: Int,
                           progress: ((Double) -> Void)? = nil) async throws -> Message? {
@@ -253,12 +254,36 @@ extension Api {
             name = String(name[..<dot.lowerBound])
         }
         name += ".mp4"
+
         let id = try await upload(data, mime: "video/mp4", filename: name, progress: progress)
+
+        // 首帧缩略图跟着一起传：官方客户端靠 thumb_media_id 画气泡，
+        // 没有它就只剩一个文件图标。传失败不影响视频本身。
+        var thumbID = 0
+        if let frame = VideoTool.thumbnail(url: fileURL, maxSide: 720),
+           let jpeg = frame.jpegData(compressionQuality: 0.72) {
+            thumbID = (try? await upload(jpeg, mime: "image/jpeg",
+                                         filename: "thumb_\(Int(Date().timeIntervalSince1970)).jpg")) ?? 0
+        }
+
         let w = max(1, Int(size.width.rounded()))
         let h = max(1, Int(size.height.rounded()))
-        return try await sendRich(chatID: chatID, type: 4, body: name, mediaID: id,
+        var video: [String: Any] = [
+            "media_id": id,
+            "duration_ms": max(0, durationMS),
+            "width": w,
+            "height": h,
+            "size": data.count,
+            "file_name": name,
+            "mime": "video/mp4",
+        ]
+        if thumbID > 0 { video["thumb_media_id"] = thumbID }
+        let payload: [String: Any] = ["text": "[视频] \(name)", "video": video]
+        let body = (try? JSONSerialization.data(withJSONObject: payload))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[视频] \(name)"
+        return try await sendRich(chatID: chatID, type: 9, body: body, mediaID: id,
                                   durationMS: max(0, durationMS),
-                                  extra: ["video": 1, "w": w, "h": h])
+                                  extra: ["w": w, "h": h])
     }
 
     /// 发文件：type=4，body 是文件名

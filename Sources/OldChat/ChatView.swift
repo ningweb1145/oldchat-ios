@@ -581,6 +581,7 @@ struct ChatView: View {
             }
         } else if message.isVideo {
             VideoBubble(chatID: message.chatID, mediaID: message.mediaID,
+                        thumbMediaID: message.videoThumbMediaID, bodySize: message.videoSize,
                         seconds: message.videoSecondsText, mine: message.mine) { link in
                 mediaOpen = OpenMedia(id: link, video: true)
             }
@@ -1192,6 +1193,10 @@ struct MessageImage: View {
 struct VideoBubble: View {
     let chatID: Int
     let mediaID: Int
+    /// 官方的首帧缩略图 media_id（可能没有）
+    var thumbMediaID: Int = 0
+    /// body 里记的宽高，没有就等本地元数据
+    var bodySize: CGSize? = nil
     let seconds: String
     let mine: Bool
     var onPlay: (String) -> Void
@@ -1201,7 +1206,8 @@ struct VideoBubble: View {
     @State private var loading = false
 
     private var ratio: CGFloat {
-        if let size = VideoMetaStore.shared.size(mediaID: mediaID), size.width > 0, size.height > 0 {
+        let size = bodySize ?? VideoMetaStore.shared.size(mediaID: mediaID)
+        if let size, size.width > 0, size.height > 0 {
             return min(max(size.height / size.width, 0.6), 1.5)
         }
         return 0.72
@@ -1260,7 +1266,8 @@ struct VideoBubble: View {
 
     private func loadThumb() {
         guard thumb == nil else { return }
-        VideoThumbStore.shared.thumb(chatID: chatID, mediaID: mediaID) { image in
+        VideoThumbStore.shared.thumb(chatID: chatID, mediaID: mediaID,
+                                     thumbMediaID: thumbMediaID) { image in
             if let image { self.thumb = image }
         }
     }

@@ -165,13 +165,31 @@ struct Message: Identifiable, Equatable {
     var isVoice: Bool { type == 3 }
     var isSystem: Bool { type == 6 }
 
-    /// 视频：type=4，extra 里带时长，或文件名是 mp4/mov
+    /// 视频：官方客户端是 type=9，body 里带 `video` 对象；
+    /// 老版本 / 本客户端 2.3.6 及以前发的是 type=4 资源，按扩展名认。
     var isVideo: Bool {
-        guard type == 4, mediaID > 0, !deleted else { return false }
+        guard !deleted, mediaID > 0 else { return false }
+        if type == 9 { return true }
+        guard type == 4 else { return false }
         if durationMS > 0 { return true }
         let name = body.lowercased()
         return name.hasSuffix(".mp4") || name.hasSuffix(".mov")
             || name.hasSuffix(".m4v") || name.hasSuffix(".qt")
+    }
+
+    /// body 里的 `video` 对象：media_id / thumb_media_id / duration_ms / width / height / file_name
+    var videoBody: [String: Any] {
+        (rich["video"] as? [String: Any]) ?? [:]
+    }
+
+    /// 官方客户端会顺手传一张首帧缩略图，有它就不用为了封面把整段视频拉下来
+    var videoThumbMediaID: Int { videoBody.firstInt("thumb_media_id") }
+
+    var videoSize: CGSize? {
+        let w = videoBody.firstInt("w", "width")
+        let h = videoBody.firstInt("h", "height")
+        guard w > 0, h > 0 else { return nil }
+        return CGSize(width: w, height: h)
     }
 
     /// 视频文件名（兼容 body 是 JSON 的写法）
@@ -179,8 +197,17 @@ struct Message: Identifiable, Equatable {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let video = obj["video"] as? [String: Any] {
+                let name = video.firstString("file_name", "filename", "name")
+                if !name.isEmpty { return name }
+            }
             let name = obj.firstString("name", "filename", "file")
             if !name.isEmpty { return name }
+            // 官方只留了一句 "[视频] xxx.mp4"
+            if let text = obj["text"] as? String, !text.isEmpty {
+                return text.replacingOccurrences(of: "[视频]", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         }
         return trimmed
     }
@@ -211,6 +238,7 @@ struct Message: Identifiable, Equatable {
         case 5: return "red_packet"
         case 6: return "system"
         case 7: return "card"
+        case 9: return "video"
         default: return "text"
         }
     }
@@ -343,6 +371,7 @@ struct Message: Identifiable, Equatable {
         case 5: return "[红包]"
         case 6: return displayText
         case 7: return card.map { "[名片] \($0.name)" } ?? "[名片]"
+        case 9: return "[视频]"
         default:
             if let q = quoted { return "引用 \(q.name)：\(q.text)" }
             return displayText
@@ -384,23 +413,36 @@ struct Message: Identifiable, Equatable {
             case "red_packet", "redpacket": kind = 5
             case "system": kind = 6
             case "card": kind = 7
+            case "video": kind = 9
             case "forward", "forward_v2": kind = 1
             default: kind = 1
             }
         }
-        let media = raw.firstInt("media_id", "media")
+        let bodyText = raw.firstString("body", "text")
+        // 官方视频消息（type=9）的 media_id / 时长 / 尺寸只写在 body 的 video 对象里，
+        // 顶层可能只有 media_id。这里先把 video 对象拆出来，缺什么补什么。
+        let videoInfo: [String: Any] = {
+            guard kind == 9, bodyText.hasPrefix("{"), let data = bodyText.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let video = obj["video"] as? [String: Any] else { return [:] }
+            return video
+        }()
+        var media = raw.firstInt("media_id", "media")
+        if media == 0 { media = videoInfo.firstInt("media_id") }
+        var duration = extra.firstInt("duration_ms", "duration")
+        if duration == 0 { duration = videoInfo.firstInt("duration_ms") }
         return Message(chatID: cid,
                        seq: seq,
                        senderID: senderID,
                        senderName: senderName,
                        senderAvatar: senderAvatar,
                        type: kind,
-                       body: raw.firstString("body", "text"),
+                       body: bodyText,
                        mediaID: media,
                        deleted: raw.b("deleted") || raw.firstString("msg_type") == "recall",
                        mine: senderID == myUID && myUID > 0,
                        createdAt: Date(timeIntervalSince1970: created > 0 ? (created > 1_000_000_000_000 ? created / 1000 : created) : Date().timeIntervalSince1970),
-                       durationMS: extra.firstInt("duration_ms", "duration"))
+                       durationMS: duration)
     }
 }
 
@@ -443,6 +485,7 @@ struct QuoteInfo: Equatable {
         case "resource": return "doc"
         case "red_packet": return "gift"
         case "card": return "person.crop.square"
+        case "video": return "video"
         case "system": return "info.circle"
         default: return "text.quote"
         }
@@ -460,6 +503,8 @@ struct QuoteInfo: Equatable {
             return "[红包]"
         case "card":
             return "[名片]"
+        case "video":
+            return "[视频]"
         case "system":
             return "[系统消息]"
         case "resource":
@@ -682,7 +727,7 @@ struct ForwardBundle: Equatable {
             item.sender = m.mine ? (me.display.isEmpty ? "我" : me.display) : (m.senderName.isEmpty ? "成员" : m.senderName)
             item.avatar = m.mine ? me.avatar : m.senderAvatar
             item.time = m.createdAt
-            item.type = m.isImage ? "image" : (m.isVoice ? "voice" : (m.type == 4 ? "resource" : "text"))
+            item.type = m.isImage ? "image" : (m.isVoice ? "voice" : (m.isVideo ? "video" : (m.type == 4 ? "resource" : "text")))
             item.body = m.isImage ? "" : m.displayText
             item.mediaID = m.mediaID
             return item
