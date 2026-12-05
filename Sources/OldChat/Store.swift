@@ -742,9 +742,21 @@ final class Store: ObservableObject {
     func sendVideo(_ url: URL, size: CGSize, duration: Double, to chatID: Int,
                    done: @escaping (String?) -> Void) {
         Task {
-            // 先压到 720p：原视频动辄几十上百兆，直接传又慢又占空间
+            // 手机拍的视频多是 mov，直接传服务端会按普通文件存，对方只能看到一条文件。
+            // 所以一律先转成 mp4 再发；本来就是 mp4 的，转码失败也照发。
             let compressed = await VideoTool.export(url: url)
-            let target = compressed ?? url
+            let target: URL
+            if let compressed {
+                target = compressed
+            } else if VideoTool.isMP4(url: url), VideoTool.playable(url: url) {
+                target = url
+            } else {
+                await MainActor.run {
+                    try? FileManager.default.removeItem(at: url)
+                    done("这个视频转不成 MP4，换一个试试")
+                }
+                return
+            }
             let info: (size: CGSize, duration: Double) = compressed != nil
                 ? VideoTool.info(url: target)
                 : (size: size, duration: duration)

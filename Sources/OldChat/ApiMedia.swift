@@ -246,9 +246,13 @@ extension Api {
     static func sendVideo(chatID: Int, fileURL: URL, size: CGSize, durationMS: Int,
                           progress: ((Double) -> Void)? = nil) async throws -> Message? {
         let data = try Data(contentsOf: fileURL)
+        // 文件名一律以 .mp4 结尾：服务端按扩展名 + mime 归类，留 .mov 会掉进「文件」
         var name = fileURL.lastPathComponent
-        if name.isEmpty { name = "video_\(Int(Date().timeIntervalSince1970)).mp4" }
-        if !name.lowercased().hasSuffix(".mp4") { name += ".mp4" }
+        if name.isEmpty { name = "video_\(Int(Date().timeIntervalSince1970))" }
+        if let dot = name.range(of: ".", options: .backwards), dot.lowerBound > name.startIndex {
+            name = String(name[..<dot.lowerBound])
+        }
+        name += ".mp4"
         let id = try await upload(data, mime: "video/mp4", filename: name, progress: progress)
         let w = max(1, Int(size.width.rounded()))
         let h = max(1, Int(size.height.rounded()))

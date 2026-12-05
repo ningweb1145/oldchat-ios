@@ -295,7 +295,12 @@ struct Message: Identifiable, Equatable {
         for key in ["quote", "reply", "thumb", "reference"] {
             guard let raw = rich[key] as? [String: Any] else { continue }
             let name = raw.firstString("from_name", "name", "nickname")
-            let text = TextClean.of(raw.firstString("text", "content", "body"))
+            var text = TextClean.of(raw.firstString("text", "content", "body"))
+            var qtype = raw.firstString("type", "msg_type").lowercased()
+            if qtype.isEmpty { qtype = "text" }
+            // 引用图片/语音时服务端常常把 text 留空，按类型补个占位，
+            // 否则引用框里会显示成「原消息内容已不可用」
+            if text.isEmpty { text = QuoteInfo.placeholder(type: qtype, raw: raw) }
             if name.isEmpty && text.isEmpty { continue }
             // 官方信封里带 `id: "chat_id:seq"`，没有的话用 chat_id + seq 自己拼，
             // 少一个字段就永远点不回原消息（安卓端也有这个兜底）。
@@ -307,8 +312,6 @@ struct Message: Identifiable, Equatable {
                     qid = "\(cid > 0 ? cid : chatID):\(qseq)"
                 }
             }
-            var qtype = raw.firstString("type", "msg_type").lowercased()
-            if qtype.isEmpty { qtype = "text" }
             return QuoteInfo(name: name,
                              text: text,
                              uid: raw.firstInt("from_uid", "uid", "user_id"),
@@ -444,6 +447,31 @@ struct QuoteInfo: Equatable {
         default: return "text.quote"
         }
     }
+
+    /// 引用里没有文字时按类型补的说明。图片、语音、红包这些本来就没有正文，
+    /// 空着会被渲染成「原消息内容已不可用」，看着像消息丢了。
+    static func placeholder(type: String, raw: [String: Any] = [:]) -> String {
+        switch type {
+        case "image":
+            return raw.firstInt("gif") == 1 ? "[动图]" : "[图片]"
+        case "voice":
+            return "[语音]"
+        case "red_packet":
+            return "[红包]"
+        case "card":
+            return "[名片]"
+        case "system":
+            return "[系统消息]"
+        case "resource":
+            let name = raw.firstString("filename", "file_name", "name")
+            let lower = name.lowercased()
+            if lower.hasSuffix(".mp4") || lower.hasSuffix(".mov")
+                || lower.hasSuffix(".m4v") || lower.hasSuffix(".qt") { return "[视频]" }
+            return name.isEmpty ? "[文件]" : "[文件] \(name)"
+        default:
+            return ""
+        }
+    }
 }
 
 /// 有些输入法（尤其三方中文键盘）会把还没上屏的组合文本写成 U+FFFC，
@@ -472,7 +500,9 @@ enum Rich {
         if q.uid > 0 { quoteObj["from_uid"] = String(q.uid) }
         quoteObj["from_name"] = q.name
         quoteObj["type"] = q.type
-        quoteObj["text"] = q.text
+        // 图片这类没有正文的，别发空串：服务端认不出来，接收端只能显示“不可用”
+        let quoteText = q.text.isEmpty ? QuoteInfo.placeholder(type: q.type) : q.text
+        quoteObj["text"] = quoteText.isEmpty ? q.text : quoteText
         let obj: [String: Any] = ["v": 2, "text": text, "quote": quoteObj]
         guard let data = try? JSONSerialization.data(withJSONObject: obj), 
               let out = String(data: data, encoding: .utf8) else { return text }

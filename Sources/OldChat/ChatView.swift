@@ -622,7 +622,7 @@ struct ChatView: View {
                                     }
                                 }
                                 .foregroundColor(accent)
-                                Text(quote.text.isEmpty ? "原消息内容已不可用" : quote.text)
+                                Text(quoteText(quote))
                                     .font(.system(size: 11.5))
                                     .foregroundColor(m.onSurfaceVariant)
                                     .lineLimit(2)
@@ -883,6 +883,19 @@ struct ChatView: View {
         if text.count > 120 { text = String(text.prefix(120)) + "…" }
         quoteDraft = QuoteInfo(name: who, text: text, uid: message.senderID,
                                id: message.id, type: message.quoteTypeName)
+    }
+
+    /// 引用块里显示的那行字：服务端有时把图片/语音引用的 text 抹成空，
+    /// 先看本地有没有原消息，再按类型补占位，别落到「不可用」。
+    private func quoteText(_ quote: QuoteInfo) -> String {
+        let own = quote.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !own.isEmpty { return quote.text }
+        if let seq = quote.seq, let local = list.first(where: { $0.seq == seq }) {
+            let text = local.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        let fallback = QuoteInfo.placeholder(type: quote.type)
+        return fallback.isEmpty ? "引用的消息不在本机" : fallback
     }
 
     // MARK: 引用追溯

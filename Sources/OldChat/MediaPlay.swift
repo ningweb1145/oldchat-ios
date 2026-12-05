@@ -140,23 +140,122 @@ enum VideoTool {
         return nil
     }
 
-    /// 压成 720p mp4，moov 前置，边下边播不卡
-    static func export(url: URL) async -> URL? {
+    /// 是不是真的 mp4 容器：只看文件头 12 字节，`ftyp` 之后不是 `qt  ` 才算。
+    /// 只改扩展名不算数 —— 服务端按真实内容识别，mov 会变成一条普通文件。
+    static func isMP4(url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 12), head.count == 12 else { return false }
+        let bytes = [UInt8](head)
+        guard bytes[4] == 0x66, bytes[5] == 0x74, bytes[6] == 0x79, bytes[7] == 0x70 else { return false }
+        let brand = String(bytes: bytes[8..<12], encoding: .ascii) ?? ""
+        return brand != "qt  "
+    }
+
+    /// 有视频轨、时长有效，才值得上传
+    static func playable(url: URL) -> Bool {
         let asset = AVURLAsset(url: url)
-        guard let session = AVAssetExportSession(asset: asset,
-                                                 presetName: AVAssetExportPreset1280x720) else { return nil }
-        let out = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oc_video_\(Int(Date().timeIntervalSince1970)).mp4")
+        guard !asset.tracks(withMediaType: .video).isEmpty else { return false }
+        let seconds = CMTimeGetSeconds(asset.duration)
+        return seconds.isFinite && seconds > 0.05
+    }
+
+    /// 统一出 mp4：先 720p 硬件转码，退一档再试，最后用自定义合成兜底。
+    /// 都失败就返回 nil，交给上层提示 —— 绝不把 mov 改名成 mp4 硬发。
+    static func export(url: URL) async -> URL? {
+        for preset in [AVAssetExportPreset1280x720,
+                       AVAssetExportPreset960x540,
+                       AVAssetExportPresetMediumQuality] {
+            if let out = await exportPreset(url: url, preset: preset) { return out }
+        }
+        return await exportComposition(url: url)
+    }
+
+    private static func scratchPath() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("oc_video_\(Int(Date().timeIntervalSince1970))_\(Int.random(in: 1000...9999)).mp4")
+    }
+
+    /// 常规转码：preset 自己会处理方向和尺寸
+    private static func exportPreset(url: URL, preset: String) async -> URL? {
+        let asset = AVURLAsset(url: url)
+        guard !asset.tracks(withMediaType: .video).isEmpty,
+              let session = AVAssetExportSession(asset: asset, presetName: preset),
+              session.supportedFileTypes.contains(.mp4) else { return nil }
+        let out = scratchPath()
         try? FileManager.default.removeItem(at: out)
         session.outputURL = out
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
         await session.ocExport()
-        guard session.status == .completed else {
-            try? FileManager.default.removeItem(at: out)
-            return nil
+        if session.status == .completed, isMP4(url: out), playable(url: out) { return out }
+        try? FileManager.default.removeItem(at: out)
+        return nil
+    }
+
+    /// 兜底：自己组 composition，摆正方向、缩到长边 1280，再走一遍导出。
+    /// 有些 mov / 高帧率 / 特殊编码的视频 preset 不认，这条一般是能过的。
+    private static func exportComposition(url: URL, maxSide: CGFloat = 1280) async -> URL? {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        guard let sourceVideo = asset.tracks(withMediaType: .video).first else { return nil }
+        let duration = asset.duration
+        guard duration.isValid, CMTimeGetSeconds(duration) > 0 else { return nil }
+
+        let composition = AVMutableComposition()
+        guard let videoTrack = composition.addMutableTrack(withMediaType: .video,
+                                                           preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+        do {
+            try videoTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration),
+                                           of: sourceVideo, at: .zero)
+        } catch { return nil }
+        if let sourceAudio = asset.tracks(withMediaType: .audio).first,
+           let audioTrack = composition.addMutableTrack(withMediaType: .audio,
+                                                        preferredTrackID: kCMPersistentTrackID_Invalid) {
+            try? audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration),
+                                            of: sourceAudio, at: .zero)
         }
-        return out
+
+        // preferredTransform 之后画面的实际矩形，可能带负原点
+        let rect = CGRect(origin: .zero, size: sourceVideo.naturalSize).applying(sourceVideo.preferredTransform)
+        let oriented = CGSize(width: abs(rect.width), height: abs(rect.height))
+        guard oriented.width >= 2, oriented.height >= 2 else { return nil }
+
+        let s = min(1, maxSide / max(oriented.width, oriented.height))
+        let renderW = max(2, (oriented.width * s / 2).rounded(.down) * 2)
+        let renderH = max(2, (oriented.height * s / 2).rounded(.down) * 2)
+        let renderSize = CGSize(width: renderW, height: renderH)
+
+        // 先按原方向变换，再把负原点挪回 (0,0)，最后按输出尺寸缩放 —— 顺序不能反
+        let p = sourceVideo.preferredTransform
+        let final = p
+            .concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            .concatenating(CGAffineTransform(scaleX: renderW / oriented.width,
+                                             y: renderH / oriented.height))
+
+        let videoComposition = AVMutableVideoComposition()
+        videoComposition.renderSize = renderSize
+        let fps = sourceVideo.nominalFrameRate > 0 ? min(30, max(24, sourceVideo.nominalFrameRate)) : 30
+        videoComposition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps.rounded()))
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+        layer.setTransform(final, at: .zero)
+        instruction.layerInstructions = [layer]
+        videoComposition.instructions = [instruction]
+
+        guard let session = AVAssetExportSession(asset: composition,
+                                                 presetName: AVAssetExportPresetHighestQuality),
+              session.supportedFileTypes.contains(.mp4) else { return nil }
+        let out = scratchPath()
+        try? FileManager.default.removeItem(at: out)
+        session.outputURL = out
+        session.outputFileType = .mp4
+        session.videoComposition = videoComposition
+        session.shouldOptimizeForNetworkUse = true
+        await session.ocExport()
+        if session.status == .completed, isMP4(url: out), playable(url: out) { return out }
+        try? FileManager.default.removeItem(at: out)
+        return nil
     }
 }
 
